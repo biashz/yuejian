@@ -4,7 +4,7 @@
  */
 import { invoke } from "../api.js";
 import { PdfReader } from "../reader-pdf.js";
-import { renderMarkdown, setupScrollSpy } from "../reader-md.js";
+import { renderMarkdown, setupScrollSpy, scrollToHeading } from "../reader-md.js";
 import { renderText, defaultTextView, applyTextView, scheduleHighlight } from "../reader-text.js";
 import { isWindowed, mountWindowed } from "../reader-bigtext.js";
 import { $, clamp, escapeHtml } from "../core/dom.js";
@@ -21,6 +21,7 @@ import { setView, updateStatus } from "../view.js";
 import { flushPaneProgress, flushProgress, scheduleSave } from "./progress.js";
 import { visibleBooks, renderBookList, renderGrid } from "../shelf.js";
 import { reportMissing, clearMissing } from "../library-health.js";
+import { clearCross, updateCrossBack } from "./cross-link.js";
 
 /* ---------------- 打开文档 ---------------- */
 /**
@@ -28,10 +29,16 @@ import { reportMissing, clearMissing } from "../library-health.js";
  *
  * `options.encoding` 只在「信息」面板里手动换编码时传：空串表示改回自动检测，
  * 其余是编码标签。传了就一定会重新解析（正是要重解），并写回书架。
+ *
+ * `options.cross` 标记这次打开来自跨文档链接：保留本栏的返回栈（默认手动打开会清空）。
+ * `options.anchor` 是目标标题 id，仅对 Markdown 生效，渲染完成后滚过去。
  */
-async function openBook(id, pane = activePane(), { encoding } = {}) {
+async function openBook(id, pane = activePane(), { encoding, cross = false, anchor = "" } = {}) {
   const book = state.books.find((item) => item.id === id);
   if (!book || !pane) return;
+
+  // 手动打开新文档会结束本栏的跳转链：返回按钮不该把用户带回几本之前的书
+  if (!cross) clearCross(pane);
 
   // 同栏已打开同一份文档：不重新解析，直接切回阅读视图。换编码时例外
   if (encoding === undefined && pane.book?.id === id && pane.doc) {
@@ -97,6 +104,12 @@ async function openBook(id, pane = activePane(), { encoding } = {}) {
   else if (doc.kind === "text") openText(doc, pane);
   else openMarkdown(doc, pane);
 
+  // 跨文档链接带的标题锚点：openMarkdown / openText 会在下一帧按进度落位，
+  // 锚点排它后面，否则刚滚过去就被打回原位置
+  if (anchor && doc.kind === "markdown") {
+    requestAnimationFrame(() => requestAnimationFrame(() => scrollToHeading(pane.scrollArea, anchor)));
+  }
+
   renderBookList(visibleBooks());
   renderGrid(visibleBooks());
   updatePaneHeads();
@@ -112,6 +125,7 @@ async function openBook(id, pane = activePane(), { encoding } = {}) {
   import("./ebook-layout-panel.js").then((mod) => mod.refreshLayoutPanel()).catch(() => {});
   // 分栏中新栏刚加载完：两栏同文档时立即对齐到活动栏位置，避免联动起点错位
   if (splitMode && pane.index !== activePaneIndex) syncToActivePane();
+  updateCrossBack(activePane());
 }
 
 function updateDocSub() {

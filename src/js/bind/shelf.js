@@ -7,7 +7,8 @@ import { t } from "../i18n.js";
 import { state } from "../core/session.js";
 import { toast } from "../core/feedback.js";
 import { scrollToHeading } from "../reader-md.js";
-import { panes, activatePane } from "../reader/panes.js";
+import { panes, activatePane, activePane } from "../reader/panes.js";
+import { isLocalHref, resolveCrossTarget, pushCross, popCross, updateCrossBack } from "../reader/cross-link.js";
 import { setView } from "../view.js";
 import { renderLibrary, syncSelection } from "../shelf.js";
 import { openBook } from "../reader/open.js";
@@ -17,6 +18,30 @@ import { openSettings } from "../preferences.js";
 import { scheduleLibrarySearch, openHit } from "../library-search-ui.js";
 import { removeAllMissing } from "../library-health.js";
 import { openBookMenu } from "../book-menu.js";
+
+/**
+ * 跨文档跳转：目标按当前栏的文档目录解析成绝对路径，在书架里按路径找书。
+ * 打开失败（文件缺失等）时 pane.book 会被清空，这里负责把压入的来源弹出，
+ * 保证「返回」按钮不会指向一个没打开过的状态。
+ */
+async function openCrossDoc(pane, href) {
+  if (!pane?.book) return;
+  const target = resolveCrossTarget(pane, href);
+  if (!target) {
+    toast(t("toast.crossDocMissing"));
+    return;
+  }
+  // 链接指回当前这份文档：只按锚点滚动，不进返回栈
+  if (target.book.id === pane.book.id) {
+    if (target.anchor) scrollToHeading(pane.scrollArea, target.anchor);
+    return;
+  }
+  const from = pane.book.id;
+  pushCross(pane, from);
+  await openBook(target.book.id, pane, { cross: true, anchor: target.anchor });
+  if (pane.book?.id !== target.book.id) popCross(pane);
+  updateCrossBack(activePane());
+}
 
 export function bindShelfEvents() {
   // 文档打开 / 收藏 / 移除
@@ -49,9 +74,13 @@ export function bindShelfEvents() {
         if (area) scrollToHeading(area, href.slice(1));
         return;
       }
-      if (/\.(md|markdown)$/i.test(href)) {
+      // 相对路径 / file:///：在书架里找目标书。找到就同栏打开并可返回；
+      // 找不到只出一条提示，绝不把点击漏给 WebView 去整页跳转
+      if (isLocalHref(href)) {
         event.preventDefault();
-        toast(t("toast.crossDoc"));
+        const paneRoot = event.target.closest("[data-pane-root]");
+        const pane = paneRoot ? panes[Number(paneRoot.dataset.paneRoot)] : activePane();
+        openCrossDoc(pane, href);
         return;
       }
     }

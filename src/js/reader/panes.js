@@ -18,6 +18,7 @@ import { hideFootnote } from "./footnote.js";
 import { disposeAssist } from "./ebook-assist.js";
 import { updateStatus } from "../view.js";
 import { persistSettings } from "../preferences.js";
+import { updateCrossBack } from "./cross-link.js";
 
 /* 双栏阅读：每个分栏各自持有 DOM、PDF reader 与阅读位置 */
 const panes = [];
@@ -87,6 +88,8 @@ function initPanes() {
       headingEls: [],
       spyCleanup: () => {},
       loadToken: 0,
+      /* 跨文档跳转的返回栈（书 id，栈顶最近）。会话级：手动打开文档时清空 */
+      crossStack: [],
       // 文本类文档的视图状态（正文/等宽/表格、行号、软换行）。只在本次会话内记住：
       // 把上一次读日志选的「等宽」带到下一次打开的散文里，是很烦人的事
       textView: null,
@@ -215,6 +218,7 @@ function activatePane(index, force = false) {
   renderCtx();
   updateStatus();
   updatePaneHeads();
+  updateCrossBack(pane);
 }
 
 function updatePaneHeads() {

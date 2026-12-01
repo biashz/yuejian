@@ -16,6 +16,7 @@ import { setCtxOpen, switchCtxTab, renderCtx } from "../reader/ctx.js";
 import { listOf, removeHighlight } from "../reader/highlight.js";
 import { editNote } from "../reader/highlight-actions.js";
 import { refreshTextView, openBook } from "../reader/open.js";
+import { popCross, updateCrossBack } from "../reader/cross-link.js";
 import { ebookStep, ebookSeek, toggleEbookSpread, toggleEbookFlow } from "../reader/ebook-open.js";
 import { toggleTts, toggleAuto, stopAssist } from "../reader/ebook-assist.js";
 import { seekLabel } from "../reader/ebook-seek.js";
@@ -66,6 +67,17 @@ function hideSeekBubble() {
 export function bindReaderEvents() {
   // 文档栏
   $("#backBtn").addEventListener("click", () => setView("library"));
+  $("#crossBackBtn").addEventListener("click", () => {
+    const pane = activePane();
+    if (!pane) return;
+    // 栈里可能有已被移出书架的条目，也可能是当前这本（自链防护），一律跳过
+    let prev = popCross(pane);
+    while (prev && (prev === pane.book?.id || !state.books.some((book) => book.id === prev))) {
+      prev = popCross(pane);
+    }
+    if (prev) openBook(prev, pane, { cross: true });
+    updateCrossBack(pane);
+  });
   $("#starBtn").addEventListener("click", () => state.current && toggleFavorite(state.current.id));
   $("#zenBtn").addEventListener("click", toggleZen);
   $("#presentBtn").addEventListener("click", enterPresent);

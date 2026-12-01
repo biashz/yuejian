@@ -225,6 +225,8 @@ html[data-theme="night"] body::after { opacity: 0.06; }
 .ghost-btn:hover { background: var(--surface-2); color: var(--ink); }
 .ghost-btn .ic { width: 15px; height: 15px; }
 .ghost-btn.wide { width: 100%; justify-content: center; }
+/* display: inline-flex 会盖过 UA 的 [hidden]，显式补一条 */
+.ghost-btn[hidden] { display: none; }
 
 .primary-btn {
   height: 32px; padding: 0 18px;

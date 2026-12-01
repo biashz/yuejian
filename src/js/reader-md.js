@@ -104,9 +104,9 @@ export function setupScrollSpy(scrollArea, headings, onActive) {
   return () => scrollArea.removeEventListener("scroll", handler);
 }
 
-/** 滚动到某个标题 */
+/** 滚动到某个标题（限定在给定滚动区内找，双栏同名标题不会串栏） */
 export function scrollToHeading(scrollArea, id) {
-  const target = document.getElementById(id);
+  const target = scrollArea.querySelector(`#${CSS.escape(id)}`);
   if (!target) return;
   const offset = target.getBoundingClientRect().top - scrollArea.getBoundingClientRect().top;
   scrollArea.scrollTo({ top: scrollArea.scrollTop + offset - 24, behavior: "smooth" });

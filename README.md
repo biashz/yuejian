@@ -31,6 +31,7 @@
 - **自定义分类**：自建分类给文档归类，一份文档归一个分类；拖拽即可归类，`Ctrl+点击` 多选后批量归类；分类可改名、改配色、删除（文档退回「未分类」）；分类、类型、状态、关键词四者叠加筛选。
 - **状态与排序**：目录按类型 / 状态 / 分类三组组织，组头三层吸顶、各自折叠并自述当前选择；状态（在读 / 未读 / 读完）由进度派生、带计数。排序四轴（最近打开 / 最近添加 / 书名 / 阅读进度）可翻向、会记住；移除文档后 6 秒内可**撤销**，收藏、分类与进度原样恢复。
 - **书架健康**：文件被移动或删除时，条目会标「已失效」并汇总到顶部提示条；右键或打开失败弹层里可**重新定位**到新位置，进度、分类、书签、划线都保留；失效记录可单独移除或一次清理（带撤销）。检查是手动的，不会在启动时误扫没挂载的网盘。
+- **跨文档链接**：Markdown 里的相对链接（`[下一章](chapter-2.md)`、`notes.md#h-小节`）点击即在书架里打开目标，支持锚点定位与 txt / pdf 等其它格式；顶栏「返回」回到来处，位置原样恢复。标不在书架时只提示，不会把整个界面跳走。
 - **命令面板**：`Ctrl/Cmd + K` 搜书、跳章节、切换主题、打开设置、导入文件。
 - **双语界面**：简体中文 / English 可在设置中即时切换，选择会被记住。
 - **自动更新**：启动后静默检查 GitHub Releases，发现新版本就在后台下载；设置 → 更新里可手动检查、看进度，点「立即重启安装」即可。升级会先卸载旧版本，`data/` 保留。
@@ -117,7 +118,7 @@ yuejian/
 │   │   │   ├── category.js  # 分类筛选、编辑弹层、批量与拖拽归类
 │   │   │   └── sort.js      # 排序菜单开合、切轴翻向、键盘与 Esc 分层
 │   │   ├── core/            # dom / session / constants / format / feedback
-│   │   └── reader/          # panes / open / toolbar / ctx-* / present / progress / ebook-* / footnote / bookmarks / highlight / export-marks / marks-tools / marks-export / doc-export / doc-print / doc-menu
+│   │   └── reader/          # panes / open / cross-link / toolbar / ctx-* / present / progress / ebook-* / footnote / bookmarks / highlight / export-marks / marks-tools / marks-export / doc-export / doc-print / doc-menu
 │   └── vendor/              # 由 npm run vendor 生成的离线资源
 ├── src-tauri/
 │   ├── src/
@@ -253,6 +254,7 @@ data/
 | [书架工具规划](docs/feature-shelf-tools.md) | 状态筛选、四轴排序、移除撤销的调研、数据模型与验收 |
 | [书架工具界面设计](docs/ui-shelf-tools.md) | 目录三组吸顶、排序菜单与撤销提示条的规格与状态矩阵 |
 | [书架健康规划](docs/feature-library-health.md) | 失效检测、重新定位与清理的取舍、Rust 命令与验收标准 |
+| [跨文档链接规划](docs/feature-cross-links.md) | 相对链接解析、锚点、返回栈与边界口径 |
 | [电子书阅读规划](docs/feature-ebook-reading.md) | 双阅读模式、朗读与自动滚动、划线与笔记的语义与验收 |
 | [电子书阅读界面](docs/ui-ebook-reading.md) | 阅读工具栏、版式面板、辅助条与状态矩阵 |
 | [正文字体](docs/ebook-fonts.md) | 按需下载的字体清单、校验、落盘位置与回退 |

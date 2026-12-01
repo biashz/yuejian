@@ -98,7 +98,12 @@ const MIME = {
 
 /* ---------------- 桥接桩 ---------------- */
 
-const MD_HTML = '<h1 id="h1">第一章</h1>' + "<p>正文段落。</p>".repeat(120)
+const MD_HTML = '<h1 id="h1">第一章</h1>'
+  + '<p class="cross-links"><a href="notes.md">去笔记</a> '
+  + '<a href="appendix.md#h2">去附录第二节</a> '
+  + '<a href="run.log">去日志</a> '
+  + '<a href="gone.md">缺失目标</a></p>'
+  + "<p>正文段落。</p>".repeat(120)
   + '<h2 id="h2">第二节</h2>' + "<p>更多正文。</p>".repeat(120);
 
 /** 日志样本：行数固定，断言才好比对；含一条超长行（横向滚动）与一处空行 */
@@ -177,6 +182,14 @@ function stubSource() {
     { id: "b-md", path: "C:/fixtures/demo.md", title: "示例 Markdown", author: "本地", kind: "markdown",
       size: 12800, pages: 0, words: 3200, addedAt: now - 9000, lastOpenedAt: now - 5000, favorite: false,
       categoryId: "", encoding: "", progress: { ratio: 0.35, page: 1, zoom: 1 } },
+    // 跨文档跳转的目标书：与 demo.md 同目录，链接用相对路径互相指
+    { id: "b-note", path: "C:/fixtures/notes.md", title: "阅读笔记", author: "本地", kind: "markdown",
+      size: 6400, pages: 0, words: 1500, addedAt: now - 8500, lastOpenedAt: now - 4500, favorite: false,
+      categoryId: "", encoding: "", progress: { ratio: 0, page: 1, zoom: 1 } },
+    // 锚点跳转的目标：排在「加」后面，书名升序首行仍是 b-drm
+    { id: "b-appendix", path: "C:/fixtures/appendix.md", title: "样张附录", author: "本地", kind: "markdown",
+      size: 5200, pages: 0, words: 1200, addedAt: now - 8400, lastOpenedAt: now - 4400, favorite: false,
+      categoryId: "", encoding: "", progress: { ratio: 0, page: 1, zoom: 1 } },
     { id: "b-pdf", path: "/fixtures/sample.pdf", title: "示例 PDF", author: "本地", kind: "pdf",
       size: 4000, pages: 3, words: 0, addedAt: now - 8000, lastOpenedAt: now - 4000, favorite: true,
       categoryId: "", encoding: "", progress: { ratio: 0, page: 2, zoom: 1 } },
@@ -430,9 +443,9 @@ function stubSource() {
           // 不会因为「每本书都命中同样几行」而分不清来源
           const isHuge = String(args.path || "").endsWith("huge.log");
           if (args.query !== "zebra" || !isHuge) {
-            // 跨书检索：任何文本 / Markdown 都能搜到「共鸣」，两行命中用来验证
-            // 「一本书列几条」与「片段带 <mark>」
-            if (args.query === "共鸣") {
+            // 跨书检索：只有 demo.md 能搜到「共鸣」，两行命中用来验证
+            // 「一本书列几条」与「片段带 <mark>」；其余书返回空，来源才分得清
+            if (args.query === "共鸣" && String(args.path || "").endsWith("demo.md")) {
               return Promise.resolve(clone([
                 { line: 12, text: "第一部分讲的是共鸣，用来验证跨书检索能落到片段上。" },
                 { line: 88, text: "第二处共鸣：一本书最多列五条，多的不收。" },
@@ -1254,6 +1267,79 @@ async function main() {
     check("Ctrl+B 无未捕获异常", errs.length === 0, errs.join(" | "));
     check("Ctrl+B 后工具栏已重绘", ctxBefore !== ctxAfter, `${ctxBefore} → ${ctxAfter}`);
 
+    /* --- 跨文档内链：跳转 / 锚点 / 返回 / 跨格式 / 缺失兜底 --- */
+    // 页面里的模块状态不会挂到 window 上，测试侧先拿一次引用（对象引用，后续变化可见）
+    await evaluate(ws, `import("/js/core/session.js").then((m) => (window.__st = m.state))`);
+    const clickMdLink = (text) => evaluate(ws,
+      `[...document.querySelectorAll('${pane} .md-doc a')].find((a) => a.textContent === '${text}')?.click()`);
+
+    await clickMdLink("去笔记");
+    await waitFor(ws, `window.__st.currentId === "b-note"`, "跨文档跳转");
+    const crossJump = await evaluate(ws, `({
+      current: window.__st.currentId,
+      title: document.querySelector('#docTitle')?.textContent || "",
+      back: !document.querySelector('#crossBackBtn').hidden,
+      shown: getComputedStyle(document.querySelector('#crossBackBtn')).display !== "none",
+      rendered: (document.querySelector('${pane} .md-doc')?.innerHTML.length || 0) > 100,
+    })`);
+    check("跨文档链接打开目标书，顶栏出现「返回」",
+      crossJump.current === "b-note" && crossJump.back && crossJump.shown && crossJump.rendered
+        && crossJump.title === "阅读笔记",
+      `${crossJump.current} · 返回=${crossJump.back}/可见=${crossJump.shown} · 标题「${crossJump.title}」`);
+
+    // 带 # 的链接：目标书自己的进度是 0，只有真按锚点滚了，标题才会贴着视口顶端
+    await clickMdLink("去附录第二节");
+    await waitFor(ws, `window.__st.currentId === "b-appendix"`, "带锚点跳转");
+    const headingTop = `(() => {
+      const area = document.querySelector('${pane} .scroll-area');
+      const h2 = area.querySelector('#h2');
+      return h2 ? Math.round(h2.getBoundingClientRect().top - area.getBoundingClientRect().top) : NaN;
+    })()`;
+    await waitFor(ws, `(() => { const top = ${headingTop}; return top > -40 && top < 120; })()`, "锚点落位");
+    const anchorInfo = await evaluate(ws, `({
+      current: window.__st.currentId,
+      scroll: Math.round(document.querySelector('${pane} .scroll-area').scrollTop),
+      back: !document.querySelector('#crossBackBtn').hidden,
+    })`);
+    check("带 #标题 的跨文档链接落在目标标题处",
+      anchorInfo.current === "b-appendix" && anchorInfo.scroll > 300 && anchorInfo.back,
+      `${anchorInfo.current} · scrollTop=${anchorInfo.scroll} · 返回=${anchorInfo.back}`);
+
+    await evaluate(ws, `document.querySelector('#crossBackBtn').click()`);
+    await waitFor(ws, `window.__st.currentId === "b-note"`, "返回来源书");
+    const backHome = await evaluate(ws, `({
+      current: window.__st.currentId,
+      scroll: Math.round(document.querySelector('${pane} .scroll-area').scrollTop),
+      back: !document.querySelector('#crossBackBtn').hidden,
+    })`);
+    check("「返回」回到来源书并恢复原位置",
+      backHome.current === "b-note" && backHome.scroll < 60 && backHome.back,
+      `${backHome.current} · scrollTop=${backHome.scroll} · 返回=${backHome.back}`);
+
+    await clickMdLink("去日志");
+    await waitFor(ws, `window.__st.currentId === "b-txt" && !!document.querySelector('${pane} .tx-code')`, "跨格式跳转");
+    const crossFmt = await evaluate(ws, `({
+      current: window.__st.currentId,
+      back: !document.querySelector('#crossBackBtn').hidden,
+    })`);
+    check("链接指向 txt 时按文本阅读器打开",
+      crossFmt.current === "b-txt" && crossFmt.back, `${crossFmt.current} · 返回=${crossFmt.back}`);
+
+    await evaluate(ws, `document.querySelector('#crossBackBtn').click()`);
+    await waitFor(ws, `window.__st.currentId === "b-note"`, "从日志返回");
+    await clickMdLink("缺失目标");
+    await sleep(250);
+    const crossMissing = await evaluate(ws, `({
+      current: window.__st.currentId,
+      toast: [...document.querySelectorAll('#toastWrap span')].pop()?.textContent || "",
+      back: !document.querySelector('#crossBackBtn').hidden,
+    })`);
+    check("目标不在书架：只提示，不跳转也不压栈",
+      crossMissing.current === "b-note" && crossMissing.toast.includes("不在书架") && crossMissing.back,
+      `${crossMissing.current} · toast「${crossMissing.toast}」`);
+    errs = await errors();
+    check("跨文档跳转全程无未捕获异常", errs.length === 0, errs.join(" | "));
+
     /* --- 打开 PDF：覆盖 onReady / 页码刷新 --- */
     await evaluate(ws, `document.querySelector('#bookList .book-row[data-book="b-pdf"]').click()`);
     await waitFor(ws, `(document.querySelectorAll('${pane} .pdf-stack .pdf-sheet').length || 0) >= 3`, "PDF 页渲染", 20000);
@@ -1263,6 +1349,15 @@ async function main() {
     check("PDF 三页已挂载到阅读栈", true);
     check("打开 PDF 无未捕获异常", errs.length === 0, errs.join(" | "));
     check("工具栏页码已渲染（updateToolbarPage 生效）", /^\d+$/.test(pageStart), `页码 "${pageStart}"`);
+
+    // 手动从书架打开文档会结束跳转链：「返回」既收起属性也要真的不可见
+    const crossCleared = await evaluate(ws, `(() => {
+      const button = document.querySelector('#crossBackBtn');
+      return { attr: button.hidden, display: getComputedStyle(button).display };
+    })()`);
+    check("手动打开文档后「返回」收起",
+      crossCleared.attr === true && crossCleared.display === "none",
+      `hidden=${crossCleared.attr} · display=${crossCleared.display}`);
 
     /* --- 默认适配模式：适合宽度（菜单里对应的项打勾） --- */
     const fitInfo = await evaluate(ws, `(async () => {
