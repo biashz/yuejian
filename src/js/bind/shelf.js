@@ -15,6 +15,8 @@ import { importDocuments, removeBook, toggleFavorite } from "../actions.js";
 import { openPalette } from "../palette.js";
 import { openSettings } from "../preferences.js";
 import { scheduleLibrarySearch, openHit } from "../library-search-ui.js";
+import { removeAllMissing } from "../library-health.js";
+import { openBookMenu } from "../book-menu.js";
 
 export function bindShelfEvents() {
   // 文档打开 / 收藏 / 移除
@@ -82,6 +84,16 @@ export function bindShelfEvents() {
     }
   });
 
+  // 书架右键：打开 / 收藏 / 重新定位 / 显示位置 / 移出
+  document.addEventListener("contextmenu", (event) => {
+    const el = event.target.closest(".book-row[data-book], .book-card[data-book]");
+    if (!el) return;
+    const book = state.books.find((item) => item.id === el.dataset.book);
+    if (!book) return;
+    event.preventDefault();
+    openBookMenu(book, event.clientX, event.clientY);
+  });
+
   // 导航
   $$(".rail-btn").forEach((button) => button.addEventListener("click", () => {
     const nav = button.dataset.nav;
@@ -129,6 +141,15 @@ export function bindShelfEvents() {
     renderLibrary();
     scheduleLibrarySearch();
   });
+
+  // 失效汇总条：切换「只看失效」/ 一次清掉全部失效记录
+  $("#healthBarView").addEventListener("click", () => {
+    state.missingOnly = !state.missingOnly;
+    renderLibrary();
+    // 筛选范围变了，正文命中的范围跟着变
+    scheduleLibrarySearch();
+  });
+  $("#healthBarRemove").addEventListener("click", () => removeAllMissing());
 
   // 导入
   ["#importBtn", "#importCta", "#emptyImport"].forEach((selector) => $(selector)?.addEventListener("click", () => importDocuments()));

@@ -18,6 +18,14 @@ const state = {
   /* 状态轴筛选：null = 全部状态，其它为 reading / unread / finished；派生值，不落盘 */
   status: null,
   statusCollapsed: true,
+  /*
+   * 文件失效：检查与打开失败时写入，只活在本次会话。
+   * 不落盘是刻意的——网络盘临时没挂载就会被判成缺失，写进 state.json 后
+   * 盘重新挂上标记还在，用户得手动「修复」一个本来就没坏的书架。
+   */
+  missingIds: new Set(),
+  /* 「只看失效」临时筛选：不写入设置，退出即复原 */
+  missingOnly: false,
   /* 批量归类的选中集合；不落盘，切视图时清空 */
   selected: new Set(),
   query: "",

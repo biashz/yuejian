@@ -125,6 +125,7 @@ export function bindCategoryEvents() {
     state.filter = "all";
     state.status = null;
     state.query = "";
+    state.missingOnly = false;
     $("#libSearch").value = "";
     renderLibrary();
     // 关键词被清空，命中区要跟着收起（scheduleLibrarySearch 内部判长度）

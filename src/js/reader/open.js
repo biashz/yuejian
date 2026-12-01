@@ -20,6 +20,7 @@ import { openEbook } from "./ebook-open.js";
 import { setView, updateStatus } from "../view.js";
 import { flushPaneProgress, flushProgress, scheduleSave } from "./progress.js";
 import { visibleBooks, renderBookList, renderGrid } from "../shelf.js";
+import { reportMissing, clearMissing } from "../library-health.js";
 
 /* ---------------- 打开文档 ---------------- */
 /**
@@ -74,13 +75,18 @@ async function openBook(id, pane = activePane(), { encoding } = {}) {
     doc = await invoke("open_book", { id, encoding });
   } catch (error) {
     if (token !== pane.loadToken) return;
-    toast(String(error));
+    // 先探一下文件还在不在：不在了就走缺失态（标记 + 重新定位），
+    // 单纯把 Err 文本弹成 toast 的话，用户除了看到「读不到」没有别的出路
+    const missing = await reportMissing(book, { onRelocated: () => openBook(id, pane) });
+    if (!missing) toast(String(error));
     closePaneDoc(pane);
     if (!panes.some((item) => item.book)) setView("library");
     if (wasActive) activatePane(pane.index, true);
     return;
   }
   if (token !== pane.loadToken) return;  // 已被同栏更新的打开请求取代
+  // 打开成功 = 文件回到了可用位置，抹掉可能残留的失效标记
+  clearMissing(book.id);
   // 书架的唯一真相在 Rust 侧，「信息」面板要靠这份前端副本标出当前选的是哪一项
   if (encoding !== undefined) book.encoding = encoding;
   pane.doc = doc;
@@ -160,6 +166,9 @@ async function openPdf(doc, pane) {
     // 不传 zoom：由阅读器按可视区计算出「适合宽度」的比例
     await reader.open(doc.path, { startPage: pane.page, size: doc.size || 0 });
   } catch (error) {
+    // 同样是「文件没了」还是「文件坏了」先探一次：后者才值得显示 PDF 错误页
+    const missing = await reportMissing(pane.book, { onRelocated: () => openBook(pane.book.id, pane) });
+    if (missing) return;
     pane.pdfStack.innerHTML = `<div class="pdf-error">${t("reader.pdfErrorTitle")}<br><small>${escapeHtml(error?.message || error)}</small></div>`;
     toast(t("reader.pdfErrorToast"));
   }

@@ -272,6 +272,33 @@ function stubSource() {
           if (!BOOKS.some((book) => book.id === args.book.id)) BOOKS.push(clone(args.book));
           return Promise.resolve(clone(BOOKS));
         }
+        // 书架健康：缺失集合由 window.__missing 控制，默认空 = 全部在原处。
+        // 桩只报告「在不在」，不判断路径真伪——那正是 Rust 侧 check_books 的职责
+        if (command === "check_books") {
+          const missing = window.__missing || new Set();
+          return Promise.resolve(BOOKS.map((book) => ({
+            id: book.id, exists: !missing.has(book.id), sizeChanged: false, mtimeChanged: false,
+          })));
+        }
+        if (command === "verify_book") {
+          const missing = window.__missing || new Set();
+          if (missing.has(args.id)) return Promise.resolve({ exists: false, size: 0, mtime: 0 });
+          const book = BOOKS.find((item) => item.id === args.id);
+          return Promise.resolve({ exists: true, size: book?.size || 0, mtime: 1 });
+        }
+        if (command === "pick_one_file") return Promise.resolve(window.__relocateTo || "");
+        if (command === "relocate_book") {
+          const book = BOOKS.find((item) => item.id === args.id);
+          if (!book) return Promise.reject("书架中找不到这本书");
+          book.path = args.path;
+          book.size = 7777;
+          (window.__missing || new Set()).delete(args.id);
+          return Promise.resolve(clone(book));
+        }
+        if (command === "reveal_in_folder") {
+          window.__revealed = args.path;
+          return Promise.resolve(null);
+        }
         if (command === "app_version") return Promise.resolve("0.0.0-smoke");
         // 摘录导出 / 文档导出：不弹真对话框，把默认文件名、正文与类型留下来给断言看
         if (command === "save_text_file") {
@@ -1050,6 +1077,79 @@ async function main() {
         && undoFlow.sent.fav === true && undoFlow.sent.cat === "c-1",
       `恢复 ${JSON.stringify(undoFlow.restored)} · toast「${undoFlow.toast}」`);
     check("restore_book 幂等：重发快照不产生重复记录", undoFlow.idempotent, `重发后书架份数不变`);
+
+    /* --- 书架健康：检查 → 角标 / 只看失效 → 重新定位 --- */
+    // 用 b-md 而不是 b-txt：桩书架里它自带 35% / 第 1 页的进度，
+    // 定位后能直接断言「进度没被重置」，不必再从测试侧去凑一份假进度
+    const healthFlow = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const { checkLibrary, relocateBook } = await import("/js/library-health.js");
+      window.__missing = new Set(["b-md"]);
+      const result = await checkLibrary({ quiet: true });
+      const bar = !document.querySelector("#healthBar").hidden;
+      const chip = Boolean(document.querySelector('#bookList .book-row[data-book="b-md"] .missing-chip'));
+      document.querySelector("#healthBarView").click();
+      const filtered = [...document.querySelectorAll("#bookList .book-row")].map((r) => r.dataset.book);
+      window.__relocateTo = "C:/moved/sample.md";
+      const relocated = await relocateBook("b-md");
+      const back = state.books.find((b) => b.id === "b-md");
+      return {
+        found: result.missing, bar, chip, filtered, relocated,
+        path: back.path, ratio: back.progress.ratio, page: back.progress.page,
+        missingLeft: state.missingIds.size,
+        barHidden: document.querySelector("#healthBar").hidden,
+        toast: document.querySelector("#toastWrap span")?.textContent || "",
+      };
+    })()`);
+    check("检查书架：汇总条与行内「已失效」角标同时出现，只看失效只留缺失书",
+      healthFlow.found === 1 && healthFlow.bar && healthFlow.chip
+        && healthFlow.filtered.join(",") === "b-md",
+      `缺失 ${healthFlow.found} · 条 ${healthFlow.bar} · 角标 ${healthFlow.chip} · 筛后 ${healthFlow.filtered.join(",")}`);
+    check("重新定位保留进度（35% / 第 1 页），只换路径并清空缺失标记",
+      healthFlow.relocated && healthFlow.path === "C:/moved/sample.md"
+        && healthFlow.ratio === 0.35 && healthFlow.page === 1
+        && healthFlow.missingLeft === 0 && healthFlow.barHidden
+        && healthFlow.toast.includes("已重新定位"),
+      `路径 ${healthFlow.path} · ${healthFlow.ratio}/${healthFlow.page} · 剩 ${healthFlow.missingLeft} · 「${healthFlow.toast}」`);
+
+    const brokenProbe = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const { reportMissing } = await import("/js/library-health.js");
+      const book = state.books.find((b) => b.id === "b-broken");
+      const missing = await reportMissing(book);
+      return { missing, marked: state.missingIds.has("b-broken"),
+        dialog: !document.querySelector("#confirmOverlay").hidden };
+    })()`);
+    check("文件仍在但解析失败：不弹缺失弹层、不标记失效",
+      brokenProbe.missing === false && !brokenProbe.marked && !brokenProbe.dialog,
+      `missing ${brokenProbe.missing} · 标记 ${brokenProbe.marked} · 弹层 ${brokenProbe.dialog}`);
+
+    const missingDialog = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const { renderLibrary } = await import("/js/shelf.js");
+      const { reportMissing } = await import("/js/library-health.js");
+      window.__missing = new Set(["b-md"]);
+      const book = state.books.find((b) => b.id === "b-md");
+      const missing = await reportMissing(book);
+      const open = !document.querySelector("#confirmOverlay").hidden;
+      const out = {
+        missing, open,
+        title: document.querySelector("#confirmTitle").textContent,
+        stamp: document.querySelector(".confirm-stamp use").getAttribute("href"),
+        extra: document.querySelector(".confirm-extra")?.textContent || "",
+      };
+      document.querySelector("#confirmCancel").click();
+      window.__missing = new Set();
+      state.missingIds.clear();
+      state.missingOnly = false;
+      renderLibrary();
+      return out;
+    })()`);
+    check("打开缺失文档：弹层换成「文件不在原位置」，印章与次按钮各就各位",
+      missingDialog.missing && missingDialog.open
+        && missingDialog.title === "文件不在原位置"
+        && missingDialog.stamp === "#i-x" && missingDialog.extra === "移除记录",
+      `「${missingDialog.title}」· 印章 ${missingDialog.stamp} · 次按钮「${missingDialog.extra}」`);
 
     const sticky = await evaluate(ws, `(async () => {
       const { state } = await import("/js/core/session.js");

@@ -12,6 +12,7 @@ import { enterPresent } from "./reader/present.js";
 import { cycleTheme, toggleZen, openSettings } from "./preferences.js";
 import { setView } from "./view.js";
 import { importDocuments } from "./actions.js";
+import { checkLibrary } from "./library-health.js";
 
 /* ---------------- 命令面板 ---------------- */
 function openPalette() {
@@ -42,6 +43,7 @@ function paletteItems(query) {
 
   const actions = [
     { title: t("palette.import"), sub: t("palette.importSub"), icon: "folder-plus", run: "import" },
+    { title: t("palette.checkHealth"), sub: t("palette.checkHealthSub"), icon: "refresh", run: "check" },
     { title: t("palette.theme"), sub: t("palette.themeSub"), icon: "sun", run: "theme" },
     { title: t("palette.zen"), sub: t("palette.zenSub"), icon: "maximize", run: "zen" },
     { title: splitMode ? t("palette.merge") : t("palette.split"), sub: t("palette.splitSub"), icon: "columns", run: "split" },
@@ -89,6 +91,7 @@ function runPalette(run) {
   if (!run) return;
   if (run.startsWith("open:")) return openBook(run.slice(5));
   if (run === "import") return importDocuments();
+  if (run === "check") return checkLibrary();
   if (run === "theme") return cycleTheme();
   if (run === "zen") return toggleZen();
   if (run === "split") return setSplit(!splitMode);

@@ -207,14 +207,39 @@ pub async fn pick_files() -> Result<Vec<String>, String> {
     .map_err(|err| err.to_string())
 }
 
+/// 重新定位只收一个路径。用多选对话框会让「选了三个」变得没有定义：
+/// 一本书只能有一条记录，多出来的没人认领。
+#[tauri::command]
+pub async fn pick_one_file() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .add_filter("文本与文档", PICK_EXTS)
+            .add_filter("所有文件", &["*"])
+            .set_title("重新定位文件")
+            .pick_file()
+            .map(|p| p.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+/// 路径比较统一小写。
+///
+/// 重新定位后 id 与路径哈希不再绑定，同一个文件此刻可能对应两个不同的 id，
+/// 所以导入查重必须按路径来判，不能只靠 id。
+fn same_path(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 #[tauri::command]
 pub fn import_files(state: State<'_, StoreState>, paths: Vec<String>) -> Result<Vec<Book>, String> {
     let mut data = lock(&state)?;
     for raw in paths {
         let path = PathBuf::from(&raw);
         let Ok(book) = build_book(&path) else { continue };
-        // 已存在则只刷新打开时间，保留阅读进度
-        if let Some(existing) = data.books.iter_mut().find(|b| b.id == book.id) {
+        // 已存在则只刷新打开时间，保留阅读进度。
+        // 两个口径：同 id（同一路径重复导入）与同路径（重新定位后旧 id 持有新路径）
+        if let Some(existing) = data.books.iter_mut().find(|b| b.id == book.id || same_path(&b.path, &book.path)) {
             existing.last_opened_at = store::now_ms();
             if existing.pages == 0 && book.pages > 0 {
                 existing.pages = book.pages;
@@ -1150,6 +1175,181 @@ pub fn assign_category(
     Ok(data.books.clone())
 }
 
+/* ---------------- 书架健康：失效检测与重新定位 ---------------- */
+
+/// 一次检查里单本书的结果。只读探测，不写回书架——
+/// 网络盘没挂载时 `metadata` 取不到，此时把 size 0 写回去等于先把书弄坏再报错。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookHealth {
+    pub id: String,
+    pub exists: bool,
+    pub size_changed: bool,
+    pub mtime_changed: bool,
+}
+
+/// 单本书的磁盘探测。打开失败后用它区分「文件已被移动 / 删除」与「文件还在，只是坏了」。
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookProbe {
+    pub exists: bool,
+    pub size: u64,
+    pub mtime: u64,
+}
+
+fn probe_path(path: &str) -> BookProbe {
+    match fs::metadata(path) {
+        Ok(meta) => BookProbe {
+            exists: true,
+            size: meta.len(),
+            mtime: store::mtime_ms(&meta),
+        },
+        Err(_) => BookProbe { exists: false, size: 0, mtime: 0 },
+    }
+}
+
+/// 检查书架里每一本书指向的磁盘文件是否还在。
+///
+/// `metadata` 可能在未挂载的网络盘上阻塞数秒，所以先取快照、再进阻塞线程池，
+/// 全程不占书架锁，也不写 `state.json`。
+#[tauri::command]
+pub async fn check_books(state: State<'_, StoreState>) -> Result<Vec<BookHealth>, String> {
+    let snapshot: Vec<(String, String, u64, u64)> = lock(&state)?
+        .books
+        .iter()
+        .map(|b| (b.id.clone(), b.path.clone(), b.size, b.mtime))
+        .collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        snapshot
+            .into_iter()
+            .map(|(id, path, size, mtime)| {
+                let probe = probe_path(&path);
+                BookHealth {
+                    id,
+                    exists: probe.exists,
+                    size_changed: probe.exists && probe.size != size,
+                    // 旧记录 mtime 为 0（不知道）：与检索索引同一口径，不算「变过」
+                    mtime_changed: probe.exists && mtime > 0 && probe.mtime != mtime,
+                }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|err| err.to_string())
+}
+
+/// 打开失败后单条探测：只读，不修改记录。
+#[tauri::command]
+pub async fn verify_book(state: State<'_, StoreState>, id: String) -> Result<BookProbe, String> {
+    let path = {
+        let data = lock(&state)?;
+        data.books
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.path.clone())
+            .ok_or_else(|| "书架中找不到这本书".to_string())?
+    };
+    tauri::async_runtime::spawn_blocking(move || probe_path(&path))
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// 把一条书架记录重新指到一个新位置。
+///
+/// 保留 id、进度、分类、书签、划线、编码选择——这些才是用户的数据，
+/// 路径只是它此刻在磁盘上的坐标。id 因此不再与路径哈希绑定，
+/// 导入查重改由 `same_path` 兜底。
+#[tauri::command]
+pub fn relocate_book(
+    state: State<'_, StoreState>,
+    cache: State<'_, TextIndexCache>,
+    id: String,
+    path: String,
+) -> Result<Book, String> {
+    let picked = PathBuf::from(&path);
+    // 先按扩展名判类型（只看名字，不要求文件在）；拿电子书去替换 PDF 的路径，
+    // 后续解析器会直接崩，所以在写入前就拦住
+    let kind = detect_kind(&picked).ok_or_else(|| format!("不支持的文件类型：{path}"))?;
+    let canonical = fs::canonicalize(&picked).map_err(|err| format!("无法读取文件：{err}"))?;
+    let meta = fs::metadata(&canonical).map_err(|err| format!("无法读取文件：{err}"))?;
+    let new_path = canonical.to_string_lossy().to_string();
+
+    let mut data = lock(&state)?;
+    let position = data
+        .books
+        .iter()
+        .position(|b| b.id == id)
+        .ok_or_else(|| "书架中找不到这本书".to_string())?;
+    if data.books[position].kind != kind {
+        return Err(format!(
+            "文件类型不一致：这本书是 {}，所选文件是 {}",
+            data.books[position].kind, kind
+        ));
+    }
+    if let Some(other) = data
+        .books
+        .iter()
+        .find(|b| b.id != id && same_path(&b.path, &new_path))
+    {
+        return Err(format!("《{}》已经在书架中使用这个文件", other.title));
+    }
+
+    let old_path = data.books[position].path.clone();
+    let book = &mut data.books[position];
+    book.path = new_path;
+    book.size = meta.len();
+    book.mtime = store::mtime_ms(&meta);
+    let updated = book.clone();
+    store::persist(&data, &state.dir)?;
+    drop(data);
+    // 行索引按旧路径缓存：不丢的话，大文件重新定位后还会按旧偏移去读
+    forget_index(&cache, &old_path);
+    Ok(updated)
+}
+
+/// 在系统文件管理器里定位文件。
+///
+/// 文件没了就退回打开所在文件夹——缺失条目也要能用这个入口，
+/// 否则右键菜单在「最需要它的时候」恰好失效。
+#[tauri::command]
+pub fn reveal_in_folder(path: String) -> Result<(), String> {
+    let file = PathBuf::from(&path);
+    let target = if file.exists() {
+        file.clone()
+    } else {
+        file.parent()
+            .filter(|parent| parent.exists())
+            .map(|parent| parent.to_path_buf())
+            .ok_or_else(|| "文件与所在文件夹都不存在".to_string())?
+    };
+
+    #[cfg(target_os = "windows")]
+    let spawned = {
+        let mut command = std::process::Command::new("explorer");
+        quiet(&mut command);
+        if target == file {
+            command.arg(format!("/select,{}", target.display()));
+        } else {
+            command.arg(&target);
+        }
+        command.spawn()
+    };
+    #[cfg(target_os = "macos")]
+    let spawned = {
+        let mut command = std::process::Command::new("open");
+        if target == file {
+            command.arg("-R").arg(&target);
+        } else {
+            command.arg(&target);
+        }
+        command.spawn()
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let spawned = std::process::Command::new("xdg-open").arg(&target).spawn();
+
+    spawned.map(|_| ()).map_err(|err| format!("无法打开所在文件夹：{err}"))
+}
+
 /// asset 协议不可用时的兜底：直接把 PDF 字节交给前端。
 /// 走二进制通道（不是 JSON 数组），并且拒绝超大文件，避免界面被拖死。
 #[tauri::command]
@@ -1736,6 +1936,21 @@ pub fn open_external(url: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::parse_proxy_reg_query;
+
+    #[test]
+    fn same_path_ignores_case() {
+        // Windows 路径不区分大小写；重新定位后查重全靠这条
+        assert!(super::same_path("C:/Fixtures/A.md", "c:/fixtures/a.md"));
+        assert!(!super::same_path("C:/fixtures/a.md", "C:/fixtures/b.md"));
+    }
+
+    #[test]
+    fn probe_reports_missing_file() {
+        let probe = super::probe_path("C:/fixtures/definitely-not-here-12345.md");
+        assert!(!probe.exists);
+        assert_eq!(probe.size, 0);
+        assert_eq!(probe.mtime, 0);
+    }
 
     const HEADER: &str = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
 

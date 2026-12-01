@@ -24,6 +24,7 @@ import { hasHits } from "./library-hits.js";
  */
 function scopeBooks() {
   return state.books.filter((book) => {
+    if (state.missingOnly && !state.missingIds.has(book.id)) return false;
     if (state.filter === "star" && !book.favorite) return false;
     if (["pdf", "markdown", "text", "ebook"].includes(state.filter) && book.kind !== state.filter) return false;
     if (state.status && readingStatus(book) !== state.status) return false;
@@ -75,6 +76,7 @@ function emptyStateText() {
     if (hasHits()) return `${t("library.noTitleMatch")}<br>${t("library.textMatchBelow")}`;
     return `${t("library.noMatch")}<br>${t("library.tryAnother")}`;
   }
+  if (state.missingOnly) return t("health.noMissing");
   if (state.categoryId !== null) {
     const inCategory = state.books.filter((book) => book.categoryId === state.categoryId).length;
     if (inCategory === 0) {
@@ -97,8 +99,10 @@ function renderBookList(books) {
     list.innerHTML = `<div class="ctx-empty">${emptyText}</div>`;
     return;
   }
-  list.innerHTML = books.map((book) => `
-    <div class="book-row ${book.id === state.currentId ? "is-current" : ""} ${state.selected.has(book.id) ? "is-selected" : ""}"
+  list.innerHTML = books.map((book) => {
+    const missing = state.missingIds.has(book.id);
+    return `
+    <div class="book-row ${book.id === state.currentId ? "is-current" : ""} ${state.selected.has(book.id) ? "is-selected" : ""} ${missing ? "is-missing" : ""}"
       data-book="${book.id}" role="button" tabindex="0">
       <div class="mini-cover tint-${tintOf(book.id)}"><span>${escapeHtml(book.title.slice(0, 1))}</span></div>
       <div class="book-row-main">
@@ -106,13 +110,15 @@ function renderBookList(books) {
         <div class="book-row-meta">
           <i class="type-dot ${KIND_CLASS[book.kind] || "md"}"></i>${kindLabel(book.kind, book)} · ${formatRelative(book.lastOpenedAt)}
           ${bookCategoryDot(book)}
+          ${missing ? `<span class="missing-chip"><svg class="ic"><use href="#i-x"/></svg>${t("health.badge")}</span>` : ""}
         </div>
         <div class="progress-line"><i style="width:${percentOf(book)}%"></i></div>
       </div>
       <button class="remove-btn" data-remove="${book.id}" title="${t("library.remove")}">
         <svg class="ic"><use href="#i-trash"/></svg>
       </button>
-    </div>`).join("");
+    </div>`;
+  }).join("");
 }
 
 function renderGrid(books) {
@@ -125,8 +131,9 @@ function renderGrid(books) {
   }
   grid.innerHTML = books.map((book, index) => {
     const category = book.categoryId ? categoryById(book.categoryId) : null;
+    const missing = state.missingIds.has(book.id);
     return `
-    <div class="book-card ${state.selected.has(book.id) ? "is-selected" : ""}" data-book="${book.id}"
+    <div class="book-card ${state.selected.has(book.id) ? "is-selected" : ""} ${missing ? "is-missing" : ""}" data-book="${book.id}"
       tabindex="0" style="animation-delay:${140 + index * 40}ms">
       <div class="cover tint-${tintOf(book.id)}">
         <div class="cover-inner">
@@ -138,6 +145,7 @@ function renderGrid(books) {
         <span class="cover-badge ${book.favorite ? "is-on" : ""}" data-star="${book.id}" title="${book.favorite ? t("library.unfavorite") : t("library.favorite")}">
           <svg class="ic"><use href="#i-star"/></svg>
         </span>
+        ${missing ? `<span class="cover-missing"><svg class="ic"><use href="#i-x"/></svg>${t("health.badge")}</span>` : ""}
       </div>
       <div class="card-meta">
         <div class="card-title">${escapeHtml(book.title)}</div>
@@ -206,6 +214,7 @@ function renderStats() {
 /** 当前筛选组合的可读描述：状态轴 + 分类轴 + 类型轴 + 搜索词，用于区块标题 */
 function filterSummary() {
   const parts = [];
+  if (state.missingOnly) parts.push(t("health.filter"));
   if (state.status) parts.push(statusLabel(state.status));
   if (state.categoryId === "") parts.push(t("category.none"));
   else if (state.categoryId !== null) {
@@ -233,6 +242,23 @@ function renderSectionHead() {
   $("#headClear").hidden = parts.length === 0;
 }
 
+/**
+ * 顶部失效汇总条：数字从当前书架与缺失集合的交集算。
+ * 只画字，两个按钮的点击行为在 bind/shelf.js 里绑（那边才能引检查模块，否则成环）。
+ */
+function renderHealthBar() {
+  const bar = $("#healthBar");
+  if (!bar) return;
+  const missing = state.books.filter((book) => state.missingIds.has(book.id)).length;
+  bar.hidden = missing === 0;
+  if (!missing) return;
+  $("#healthBarText").textContent = t("health.bar", { count: missing });
+  const view = $("#healthBarView");
+  view.textContent = state.missingOnly ? t("health.showAll") : t("health.view");
+  view.setAttribute("aria-pressed", String(state.missingOnly));
+  $("#healthBarRemove").textContent = t("health.removeAll", { count: missing });
+}
+
 /** 选中态只切 class，不重绘列表：避免长列表下滚动位置被重置 */
 function syncSelection() {
   $$(".book-row[data-book], .book-card[data-book]").forEach((el) => {
@@ -258,6 +284,7 @@ function pruneSelection() {
 function renderLibrary() {
   pruneSelection();
   const books = visibleBooks();
+  renderHealthBar();
   renderCategorySection();
   renderSortTools(books);
   renderBookList(books);

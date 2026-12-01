@@ -694,6 +694,52 @@ body.is-book-dragging .book-card { cursor: grabbing; }
 .hero-stats b { font-family: var(--font-display); font-size: 22px; font-weight: 400; }
 .hero-stats span { font-size: 10px; color: var(--ink-3); letter-spacing: 0.1em; }
 
+/* ---------- 4.2 书架健康：失效汇总条与缺失角标 ---------- */
+.health-bar {
+  display: flex; align-items: center; gap: 10px;
+  margin-bottom: 22px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-left: 3px solid var(--accent);
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--accent-weak) 50%, var(--surface));
+  color: var(--ink-2);
+  font-size: 12px; letter-spacing: 0.03em;
+  animation: rise 320ms var(--ease) both;
+}
+.health-bar > .ic { width: 15px; height: 15px; color: var(--accent); flex: none; }
+.health-actions { margin-left: auto; display: flex; gap: 8px; }
+.health-actions .ghost-btn { height: 26px; padding: 0 10px; font-size: 11.5px; }
+.health-actions .ghost-btn[aria-pressed="true"] {
+  background: var(--accent-weak); color: var(--accent); border-color: var(--accent);
+}
+
+/* 列表行内的小签 */
+.missing-chip {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 1px 6px 1px 4px;
+  border-radius: var(--r-pill);
+  background: var(--accent-weak);
+  color: var(--accent);
+  font-size: 9.5px; letter-spacing: 0.05em;
+  flex: none;
+}
+.missing-chip .ic { width: 10px; height: 10px; }
+.book-row.is-missing .mini-cover { filter: saturate(0.3) brightness(0.95); }
+
+/* 网格封面上的角标：灰色封面 + 左上角「已失效」 */
+.book-card.is-missing .cover { filter: saturate(0.3) brightness(0.95); }
+.cover-missing {
+  position: absolute; left: 8px; top: 8px; z-index: 1;
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 7px 2px 5px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 88%, #000);
+  color: #fff;
+  font-size: 9.5px; letter-spacing: 0.06em;
+}
+.cover-missing .ic { width: 10px; height: 10px; }
+
 .resume-card {
   margin: 24px 0 34px;
   display: grid;
@@ -1970,6 +2016,33 @@ html[data-theme="night"] .hljs-title.function_ { color: #b9a6d8; }
   font-size: 11px; line-height: 1.5;
   color: var(--ink-3);
 }
+
+/* 书架右键菜单：定位在指针处（见 book-menu.js），视觉与文档操作菜单同源 */
+.book-menu {
+  position: fixed; left: 0; top: 0; z-index: 75;
+  width: 188px; padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-lg);
+  animation: pop 140ms var(--ease) both;
+}
+.book-menu-item {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; height: 30px; padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: 12.5px;
+  color: var(--ink-2);
+  text-align: left;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.book-menu-item .ic { width: 14px; height: 14px; color: var(--ink-3); flex: none; }
+.book-menu-item:hover { background: var(--surface-2); color: var(--ink); }
+.book-menu-item:hover .ic { color: var(--ink-2); }
+.book-menu-item.is-danger { color: var(--accent); }
+.book-menu-item.is-danger .ic { color: var(--accent); }
+.book-menu-item.is-danger:hover { background: var(--accent-weak); }
+.book-menu-sep { display: block; height: 1px; margin: 5px 6px; background: var(--line); }
 
 /* 打印舞台：屏上不存在，纸上只留它。内容由 reader/doc-print.js 每次打印前填好 */
 #printStage { display: none; }

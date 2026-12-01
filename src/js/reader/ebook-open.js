@@ -28,6 +28,7 @@ import { buildEbookStyles } from "./ebook-style.js";
 import { readLayout } from "./ebook-layout.js";
 import { explainEbookError } from "./ebook-error.js";
 import { closeHighlightMenu, highlightMenuAge, highlightMenuOpen } from "./highlight-menu.js";
+import { reportMissing } from "../library-health.js";
 import { openImage } from "./image-view.js";
 import { askHighlight, pickAnnotation } from "./highlight-actions.js";
 import { applyReadingMode, isScroll } from "./ebook-mode.js";
@@ -210,6 +211,15 @@ async function openEbook(doc, pane) {
     if (meta?.title && pane.book) pane.book.title = String(meta.title);
     if (meta?.author && pane.book && meta.author !== "本地文档") pane.book.author = String(meta.author);
   } catch (error) {
+    // 文件被移走 / 删除时，解析器的报错（「文件不完整」之类）会把人带到错误方向；
+    // 先探一次路径，确实不在了就进缺失态。动态 import 避免 open ↔ ebook-open 的静态环
+    const missing = await reportMissing(pane.book, {
+      onRelocated: () => import("./open.js").then((mod) => mod.openBook(pane.book.id, pane)),
+    });
+    if (missing) {
+      pane.ebookStack.innerHTML = "";
+      return;
+    }
     // 解析器的原话是给开发者看的（英文 + 类名），这里折成「不支持 / 文件不完整」两句
     const reason = explainEbookError(error, pane.ebook?.format, t);
     pane.ebookStack.innerHTML = `<div class="pdf-error">${t("reader.ebookErrorTitle")}<br><small>${escapeHtml(reason)}</small></div>`;
