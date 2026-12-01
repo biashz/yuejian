@@ -128,13 +128,15 @@ class IpcRangeTransport extends pdfjsLib.PDFDataRangeTransport {
 }
 
 export class PdfReader {
-  constructor({ stack, scrollArea, onPageChange, onReady, onError, onZoom }) {
+  constructor({ stack, scrollArea, onPageChange, onReady, onError, onZoom, onPaint }) {
     this.stack = stack;
     this.scrollArea = scrollArea;
     this.onPageChange = onPageChange;
     this.onReady = onReady;
     this.onError = onError;
     this.onZoom = onZoom;
+    // 每页渲染完成（含缩放重绘）后的钩子：文本层重贴划线用
+    this.onPaint = onPaint;
 
     this.pdf = null;
     this.zoom = 1;
@@ -385,6 +387,12 @@ export class PdfReader {
     sheet.classList.remove("is-scaling");
     sheet.classList.add("is-ready");
     this.rendered.set(pageNo, this.zoom);
+    // 文本层刚重建，按偏移把这一页的划线重新贴上
+    try {
+      this.onPaint?.(pageNo, sheet);
+    } catch (_) {
+      /* 划线层失败不影响阅读 */
+    }
     // 目录页：把识别出的条目盖成可点击区域（异步，不阻塞绘制）
     this.buildTocHits(sheet, pageNo, page, viewport);
     // 实际页高与占位高度可能有差异，作废滚动位置缓存

@@ -18,6 +18,7 @@ import { editNote } from "../reader/highlight-actions.js";
 import { refreshTextView, openBook } from "../reader/open.js";
 import { popCross, updateCrossBack } from "../reader/cross-link.js";
 import { jumpToMark } from "../reader/md-marks.js";
+import { jumpToPdfMark } from "../reader/pdf-marks.js";
 import { ebookStep, ebookSeek, toggleEbookSpread, toggleEbookFlow } from "../reader/ebook-open.js";
 import { toggleTts, toggleAuto, stopAssist } from "../reader/ebook-assist.js";
 import { seekLabel } from "../reader/ebook-seek.js";
@@ -183,8 +184,9 @@ export function bindReaderEvents() {
       // 跳过去并把它标出来：一屏上可能有好几处划线，光「跳到了」分不出是哪一条
       if (note) {
         stopAssist(pane);
-        // Markdown 的位置是正文偏移，画在 DOM 上；电子书是 CFI，交给 foliate
+        // Markdown / PDF 的位置是页面文本偏移，画在 DOM 上；电子书是 CFI，交给 foliate
         if (note.cfi?.startsWith("md1:")) jumpToMark(pane, note.cfi);
+        else if (note.cfi?.startsWith("pdf1:")) jumpToPdfMark(pane, note.cfi);
         else pane?.ebook?.showAnnotation?.(note);
       }
       return;

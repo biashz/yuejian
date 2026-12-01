@@ -19,7 +19,7 @@ import { renderInfo } from "./ctx-info.js";
 /* 每种文档能用的侧栏视图：PDF 有缩略图，文本类没有大纲但有文件信息，
    电子书的目录来自书本身的 NAV/NCX（不是扫描标题），另有书签与划线两页 */
 const TABS_BY_KIND = {
-  pdf: ["toc", "thumbs", "find"],
+  pdf: ["toc", "thumbs", "notes", "find"],
   text: ["info", "find"],
   markdown: ["toc", "notes", "find"],
   ebook: ["toc", "marks", "notes", "find", "info"],

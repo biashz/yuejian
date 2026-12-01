@@ -639,7 +639,7 @@ async function shot(ws, name) {
 
 async function main() {
   await mkdir(WORK, { recursive: true });
-  await writeFile(join(WORK, "sample.pdf"), buildPdf(["第一页", "第二页", "第三页"]));
+  await writeFile(join(WORK, "sample.pdf"), buildPdf(["First Page", "Second Page", "Third Page"]));
   // script: true —— 第一章带一段 <script>，用来证明清洗生效（见 make-epub.mjs）
   await writeFile(join(WORK, "sample.epub"), buildEpub({ script: true }));
   await writeFile(join(WORK, "sample.fb2"), buildFb2());
@@ -4207,6 +4207,204 @@ async function main() {
 
     errs = await errors();
     check("Markdown 划线与笔记无未捕获异常", errs.length === 0, errs.join(" | "));
+
+    /* --- PDF 划线与笔记：文本层选区 → 缩放重绘还原 → 侧栏跳回 → 删除 --- */
+    await switchBook("b-pdf");
+    await waitFor(ws, `Boolean(document.querySelector(".pdf-sheet.is-ready .textLayer span"))`, "PDF 打开（划线）", 20000);
+    await sleep(700);
+
+    const pdfPicked = await evaluate(ws, `(async () => {
+      const { activePane } = await import("/js/reader/panes.js");
+      const pane = activePane();
+      const layer = pane.reader?.sheets?.[1]?.querySelector(".textLayer");
+      if (!layer) return { ok: false, reason: "第 2 页文本层没渲染" };
+      const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+      let target = null;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if ((node.nodeValue || "").includes("Second Page")) { target = node; break; }
+      }
+      if (!target) return { ok: false, reason: "找不到 Second Page 文本" };
+      const at = target.nodeValue.indexOf("Second");
+      const range = document.createRange();
+      range.setStart(target, at);
+      range.setEnd(target, at + 6);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      layer.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      const menu = document.getElementById("hlMenu");
+      return { ok: true, text: sel.toString(), open: Boolean(menu && !menu.hidden),
+        dots: menu ? menu.querySelectorAll("[data-hl-color]").length : 0 };
+    })()`);
+    check("PDF 文本层选中文字浮出五色小窗",
+      pdfPicked.ok && pdfPicked.text === "Second" && pdfPicked.open && pdfPicked.dots === 5,
+      pdfPicked.ok ? `${pdfPicked.text} · 小窗 ${pdfPicked.open ? "开" : "关"} · ${pdfPicked.dots} 色` : pdfPicked.reason);
+
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-color="plum"]').click()`);
+    await sleep(600);
+    const pdfPainted = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-pdf");
+      const mark = document.querySelector(".pdf-sheet mark.pdf-mark");
+      return {
+        marks: document.querySelectorAll(".pdf-sheet mark.pdf-mark").length,
+        cfi: mark?.dataset.hlCfi || "",
+        bg: mark?.style.backgroundColor || "",
+        text: mark?.textContent || "",
+        label: book?.highlights?.[0]?.label || "",
+        color: book?.highlights?.[0]?.color || "",
+        count: book?.highlights?.length || 0,
+      };
+    })()`);
+    check("PDF 选色后文本层出现 <mark>，按页内偏移落盘一条",
+      pdfPainted.marks === 1 && /^pdf1:2:\d+-\d+$/.test(pdfPainted.cfi) && pdfPainted.text === "Second"
+        && pdfPainted.color === "plum" && pdfPainted.count === 1 && pdfPainted.label === "第 2 页"
+        && Boolean(pdfPainted.bg),
+      `${pdfPainted.marks} 段 · ${pdfPainted.cfi} · ${pdfPainted.color}/${pdfPainted.label}`);
+
+    // 缩放会整页重建文本层：给旧层打记号，等它被换掉且划线重新贴上
+    await evaluate(ws, `(async () => {
+      const { activePane } = await import("/js/reader/panes.js");
+      activePane().reader.sheets[1].querySelector(".textLayer").dataset.probe = "old";
+      document.querySelector('[data-act="zoom-in"]')?.click();
+    })()`);
+    await waitFor(ws, `!document.querySelector('.pdf-sheet .textLayer[data-probe="old"]')`, "缩放后文本层已重建", 20000);
+    await waitFor(ws, `Boolean(document.querySelector(".pdf-sheet mark.pdf-mark"))`, "缩放重建后重贴划线", 20000);
+    const pdfZoomed = await evaluate(ws, `(() => {
+      const mark = document.querySelector(".pdf-sheet mark.pdf-mark");
+      return { count: document.querySelectorAll(".pdf-sheet mark.pdf-mark").length, cfi: mark?.dataset.hlCfi || "" };
+    })()`);
+    check("缩放重建文本层后划线仍按同一位移贴回",
+      pdfZoomed.count === 1 && pdfZoomed.cfi === pdfPainted.cfi,
+      `${pdfZoomed.count} 段 · ${pdfZoomed.cfi}`);
+
+    const pdfNotesPanel = await evaluate(ws, `(() => {
+      document.querySelector('#ctxTabs [data-ctx="notes"]').click();
+      const rows = [...document.querySelectorAll("#ctxBody .note-row")];
+      return { count: rows.length, text: rows[0]?.textContent || "",
+        tabHidden: document.querySelector('#ctxTabs [data-ctx="notes"]').hidden };
+    })()`);
+    check("PDF 侧栏出现「划线」页并列出这条（页码 + 原文）",
+      pdfNotesPanel.tabHidden === false && pdfNotesPanel.count === 1
+        && pdfNotesPanel.text.includes("第 2 页") && pdfNotesPanel.text.includes("Second"),
+      `${pdfNotesPanel.count} 条 · ${pdfNotesPanel.text.slice(0, 24)}`);
+
+    const pdfJump = await evaluate(ws, `(async () => {
+      const { activePane } = await import("/js/reader/panes.js");
+      const pane = activePane();
+      pane.reader.goPage(1, false);
+      await new Promise((done) => setTimeout(done, 120));
+      const before = pane.scrollArea.scrollTop;
+      document.querySelector("#ctxBody [data-note-hit]").click();
+      // 平滑滚动要走完：闪示只在前 1.4 秒，先记下再等落位
+      await new Promise((done) => setTimeout(done, 120));
+      const flash = Boolean(document.querySelector(".pdf-sheet mark.pdf-mark")?.classList.contains("is-flash"));
+      const started = Date.now();
+      await new Promise((done) => {
+        const tick = () => {
+          const mark = document.querySelector(".pdf-sheet mark.pdf-mark");
+          const box = pane.scrollArea.getBoundingClientRect();
+          const rect = mark?.getBoundingClientRect();
+          if ((rect && rect.top >= box.top - 40 && rect.bottom <= box.bottom + 40)
+            || Date.now() - started > 2500) return done();
+          setTimeout(tick, 60);
+        };
+        tick();
+      });
+      const mark = document.querySelector(".pdf-sheet mark.pdf-mark");
+      const box = pane.scrollArea.getBoundingClientRect();
+      const rect = mark.getBoundingClientRect();
+      return { before, after: pane.scrollArea.scrollTop, flash,
+        visible: rect.top >= box.top - 40 && rect.bottom <= box.bottom + 40 };
+    })()`);
+    check("侧栏点 PDF 划线翻回该页并闪烁",
+      pdfJump.before < 50 && pdfJump.after > pdfJump.before && pdfJump.visible && pdfJump.flash,
+      `scroll ${pdfJump.before} → ${pdfJump.after} · 可见 ${pdfJump.visible} · 闪 ${pdfJump.flash}`);
+
+    // 关掉文档再打开：偏移不变，划线按同一页同一段字贴回
+    await switchBook("b-pdf");
+    await waitFor(ws, `Boolean(document.querySelector(".pdf-sheet mark.pdf-mark"))`, "PDF 重开还原划线", 20000);
+    await sleep(300);
+    const pdfRestored = await evaluate(ws, `(() => {
+      const marks = document.querySelectorAll(".pdf-sheet mark.pdf-mark");
+      return { count: marks.length, cfi: marks[0]?.dataset.hlCfi || "", text: marks[0]?.textContent || "" };
+    })()`);
+    check("重开 PDF 后划线贴回原文字",
+      pdfRestored.count === 1 && pdfRestored.cfi === pdfPainted.cfi && pdfRestored.text === "Second",
+      `${pdfRestored.count} 段 · ${pdfRestored.cfi} · ${pdfRestored.text}`);
+
+    await evaluate(ws, `document.querySelector(".pdf-sheet mark.pdf-mark").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+    const pdfItemMenu = await evaluate(ws, `(() => {
+      const menu = document.getElementById("hlMenu");
+      return { open: Boolean(menu && !menu.hidden),
+        removable: Boolean(menu?.querySelector("[data-hl-remove]")),
+        on: menu?.querySelector(".hl-dot.is-on")?.dataset.hlColor || "" };
+    })()`);
+    check("点 PDF 划线弹出换色 / 删除小窗",
+      pdfItemMenu.open && pdfItemMenu.removable && pdfItemMenu.on === "plum",
+      `开 ${pdfItemMenu.open} · 删除 ${pdfItemMenu.removable} · ${pdfItemMenu.on}`);
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-color="olive"]').click()`);
+    await sleep(400);
+    const pdfRecolored = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-pdf");
+      const mark = document.querySelector(".pdf-sheet mark.pdf-mark");
+      return { color: book?.highlights?.[0]?.color || "", count: book?.highlights?.length || 0,
+        bg: mark?.style.backgroundColor || "", marks: document.querySelectorAll(".pdf-sheet mark.pdf-mark").length };
+    })()`);
+    check("PDF 划线可换色且不重复落条",
+      pdfRecolored.color === "olive" && pdfRecolored.count === 1 && pdfRecolored.marks === 1
+        && pdfRecolored.bg !== pdfPainted.bg,
+      `${pdfRecolored.color} · ${pdfRecolored.count} 条 · 背景变了 ${pdfRecolored.bg !== pdfPainted.bg}`);
+
+    await evaluate(ws, `document.querySelector(".pdf-sheet mark.pdf-mark").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-remove]').click()`);
+    await sleep(400);
+    const pdfRemoved = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-pdf");
+      return { marks: document.querySelectorAll(".pdf-sheet mark.pdf-mark").length,
+        count: book?.highlights?.length || 0 };
+    })()`);
+    check("删除后 PDF 划线标记与记录一起消失",
+      pdfRemoved.marks === 0 && pdfRemoved.count === 0,
+      `${pdfRemoved.marks} 段 · ${pdfRemoved.count} 条`);
+
+    // 跨页拖选：两页偏移没有共同起点，不弹色板也不落条
+    const pdfCrossMade = await evaluate(ws, `(async () => {
+      const { activePane } = await import("/js/reader/panes.js");
+      const pane = activePane();
+      const pick = (layer, needle) => {
+        const walker = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if ((node.nodeValue || "").includes(needle)) return node;
+        }
+        return null;
+      };
+      const a = pick(pane.reader.sheets[0]?.querySelector(".textLayer"), "First Page");
+      const b = pick(pane.reader.sheets[1]?.querySelector(".textLayer"), "Second Page");
+      if (!a || !b) return false;
+      const range = document.createRange();
+      range.setStart(a, 0);
+      range.setEnd(b, 6);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      pane.pdfStack.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      return true;
+    })()`);
+    const pdfCross = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-pdf");
+      const menu = document.getElementById("hlMenu");
+      return { open: Boolean(menu && !menu.hidden), count: book?.highlights?.length || 0 };
+    })()`);
+    check("跨页拖选不落划线（一页一个坐标域）",
+      pdfCrossMade === true && pdfCross.open === false && pdfCross.count === 0,
+      `选区 ${pdfCrossMade ? "成立" : "没做成"} · 小窗 ${pdfCross.open ? "开" : "关"} · ${pdfCross.count} 条`);
+
+    errs = await errors();
+    check("PDF 划线与笔记无未捕获异常", errs.length === 0, errs.join(" | "));
 
     /* --- 更新安装提示：非模态卡片，可稍后，点立即安装才走安装命令 --- */
     await evaluate(ws, `(async () => {

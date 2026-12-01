@@ -23,6 +23,7 @@ import { visibleBooks, renderBookList, renderGrid } from "../shelf.js";
 import { reportMissing, clearMissing } from "../library-health.js";
 import { clearCross, updateCrossBack } from "./cross-link.js";
 import { bindMarkdownMarks, paintMarkdownMarks } from "./md-marks.js";
+import { bindPdfMarks, paintPdfSheet } from "./pdf-marks.js";
 
 /* ---------------- 打开文档 ---------------- */
 /**
@@ -170,6 +171,7 @@ function updateDocSub() {
 async function openPdf(doc, pane) {
   pane.total = doc.pages || pane.total || pane.book?.pages || 0;
   if (pane.index === activePaneIndex) state.pdfTotal = pane.total;
+  bindPdfMarks(pane);
   const reader = ensurePdfReader(pane);
   if (pane.index === activePaneIndex) {
     renderToolbar();
@@ -278,6 +280,7 @@ function ensurePdfReader(pane) {
     onPageChange: (info) => handlePageChange(pane, info),
     onReady: ({ pages }) => handlePdfReady(pane, pages),
     onZoom: (zoom) => handleZoomChange(pane, zoom),
+    onPaint: (pageNo, sheet) => paintPdfSheet(pane, pageNo, sheet),
   });
   return pane.reader;
 }

@@ -1644,7 +1644,10 @@ body.is-book-dragging .book-card { cursor: grabbing; }
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
-.md-mark.is-flash { animation: mdMarkFlash 1.4s var(--ease) 1; }
+/* PDF 划线的底色由 JS 内联写在 <mark> 上；文本层的字是透明的，只透出底色。
+   color 必须 inherit：浏览器给 <mark> 的默认字色会盖掉文本层的透明 */
+.pdf-mark { border-radius: 2px; cursor: pointer; color: inherit; }
+.md-mark.is-flash, .pdf-mark.is-flash { animation: mdMarkFlash 1.4s var(--ease) 1; }
 @keyframes mdMarkFlash {
   0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
   35% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent); }

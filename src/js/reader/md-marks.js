@@ -10,6 +10,7 @@
  */
 import { state } from "../core/session.js";
 import { clamp } from "../core/dom.js";
+import { offsetAt, clearSpans, wrapSpan, pointOf } from "./range-marks.js";
 import { t } from "../i18n.js";
 import { toast } from "../core/feedback.js";
 import { openHighlightMenu } from "./highlight-menu.js";
@@ -34,69 +35,6 @@ function spansOf(pane) {
   return out;
 }
 
-/** 正文开头到某个边界的字符数；边界不在正文里返回 -1 */
-function offsetAt(root, container, offset) {
-  if (!root.contains(container)) return -1;
-  const probe = document.createRange();
-  probe.selectNodeContents(root);
-  try {
-    probe.setEnd(container, offset);
-  } catch {
-    return -1;
-  }
-  return probe.toString().length;
-}
-
-/** 清掉所有标记；normalize 把切开的文本节点合回去，偏移重新从整块算 */
-function clearMarks(root) {
-  root.querySelectorAll("mark.md-mark").forEach((mark) => mark.replaceWith(...mark.childNodes));
-  root.normalize();
-}
-
-/** 把一个区间按文本节点切成段，各段包一层 <mark>；返回是否画了至少一段 */
-function wrapSpan(root, start, end, item) {
-  const segments = [];
-  let cursor = 0;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const from = cursor;
-    const to = cursor + node.nodeValue.length;
-    cursor = to;
-    if (to <= start || from >= end) continue;
-    segments.push({ node, from: Math.max(start, from) - from, to: Math.min(end, to) - from });
-  }
-  // 段内切分不改变本段之前的文字长度，从后往前包，前面各段偏移仍然有效
-  let painted = 0;
-  for (let i = segments.length - 1; i >= 0; i -= 1) {
-    const { node, from, to } = segments[i];
-    if (from >= to || !node.nodeValue.length) continue;
-    const range = document.createRange();
-    range.setStart(node, from);
-    range.setEnd(node, to);
-    const mark = document.createElement("mark");
-    mark.className = "md-mark";
-    mark.dataset.hlCfi = item.cfi;
-    // 颜色写内联：导出 HTML / 打印稿不带应用 CSS，也照样有色
-    mark.style.backgroundColor = colorValue(item.color) + "40";
-    range.surroundContents(mark);
-    painted += 1;
-  }
-  return painted > 0;
-}
-
-/** 把这本书的 Markdown 划线整份重贴（幂等：先清再画） */
-function paintMarkdownMarks(pane) {
-  const root = pane?.mdDoc;
-  if (!root || pane.doc?.kind !== "markdown") return;
-  clearMarks(root);
-  let covered = -1;
-  // 重叠不嵌套：后来者的起点落在已画区间里就跳过，记录还在，删掉先画的那条即恢复
-  for (const { item, start, end } of spansOf(pane)) {
-    if (start < covered) continue;
-    if (wrapSpan(root, start, end, item)) covered = end;
-  }
-}
-
 /** 起点前最近的标题文本；没有就留空，侧栏回退显示「正文」 */
 function labelOf(pane, offset) {
   const root = pane.mdDoc;
@@ -116,17 +54,17 @@ function labelOf(pane, offset) {
   return label;
 }
 
-/** Range 在视口里的位置；量不到就落在这栏阅读区中间 */
-function pointOf(pane, range) {
-  const rect = range?.getBoundingClientRect?.();
-  if (rect && (rect.width || rect.height)) {
-    return {
-      x: clamp(rect.left + rect.width / 2, 40, window.innerWidth - 40),
-      y: clamp(rect.top, 60, window.innerHeight - 120),
-    };
+/** 把这本书的 Markdown 划线整份重贴（幂等：先清再画） */
+function paintMarkdownMarks(pane) {
+  const root = pane?.mdDoc;
+  if (!root || pane.doc?.kind !== "markdown") return;
+  clearSpans(root, "mark.md-mark");
+  let covered = -1;
+  // 重叠不嵌套：后来者的起点落在已画区间里就跳过，记录还在，删掉先画的那条即恢复
+  for (const { item, start, end } of spansOf(pane)) {
+    if (start < covered) continue;
+    if (wrapSpan(root, start, end, { className: "md-mark", cfi: item.cfi, color: colorValue(item.color) })) covered = end;
   }
-  const box = pane.scrollArea.getBoundingClientRect();
-  return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
 }
 
 function copyText(text) {
@@ -172,7 +110,7 @@ function captureSelection(pane, range) {
   if (start < 0 || end <= start) return;
   const text = String(range.toString() || "").replace(/\s+/g, " ").trim();
   if (!text) return;
-  const at = pointOf(pane, range);
+  const at = pointOf(range, pane.scrollArea.getBoundingClientRect());
   const overlap = spansOf(pane).find((span) => start < span.end && end > span.start);
   if (overlap) {
     openItemMenu(pane, overlap.item, at);
