@@ -22,6 +22,7 @@ import { flushPaneProgress, flushProgress, scheduleSave } from "./progress.js";
 import { visibleBooks, renderBookList, renderGrid } from "../shelf.js";
 import { reportMissing, clearMissing } from "../library-health.js";
 import { clearCross, updateCrossBack } from "./cross-link.js";
+import { bindMarkdownMarks, paintMarkdownMarks } from "./md-marks.js";
 
 /* ---------------- 打开文档 ---------------- */
 /**
@@ -193,7 +194,9 @@ function openMarkdown(doc, pane) {
   area.scrollTop = 0;
   // 从文本类文档切过来时，要清掉 text-plain / text-code 这些排版类
   pane.mdDoc.className = "md-doc";
+  bindMarkdownMarks(pane);
   pane.headingEls = renderMarkdown(doc, pane.mdDoc);
+  paintMarkdownMarks(pane);
   pane.spyCleanup = setupScrollSpy(area, pane.headingEls, (id) => {
     if (pane.index === activePaneIndex) markTocActive(id);
   });

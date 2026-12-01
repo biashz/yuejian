@@ -139,6 +139,16 @@ async function removeHighlight(pane, cfi) {
 }
 
 /**
+ * 划线画在哪里由阅读器决定：电子书是 overlayer 的 SVG，Markdown 是正文里的 <mark>。
+ * 两边都要在增删改后整份重贴，用一张表把它们接上，避免 highlight.js 反过来 import 渲染层。
+ */
+const repainters = [];
+
+function registerRepaint(fn) {
+  repainters.push(fn);
+}
+
+/**
  * 把这本书的划线重新贴到阅读器上。
  *
  * 每次增删都整份重贴而不是增量补一条：`addAnnotation` 本身是幂等的
@@ -146,6 +156,7 @@ async function removeHighlight(pane, cfi) {
  */
 function repaint(pane) {
   pane?.ebook?.setHighlights(listOf(pane));
+  repainters.forEach((fn) => fn(pane));
 }
 
-export { HIGHLIGHT_COLORS, COLOR_ORDER, colorOf, colorValue, listOf, find, addHighlight, removeHighlight, recolor, setNote };
+export { HIGHLIGHT_COLORS, COLOR_ORDER, colorOf, colorValue, listOf, find, addHighlight, removeHighlight, recolor, setNote, registerRepaint };

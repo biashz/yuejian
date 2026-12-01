@@ -1635,6 +1635,21 @@ body.is-book-dragging .book-card { cursor: grabbing; }
 .md-doc th, .md-doc td { border-bottom: 1px solid var(--line); padding: 9px 10px; text-align: left; }
 .md-doc th { font-family: var(--font-ui); font-size: 11px; letter-spacing: 0.08em; color: var(--ink-2); }
 .md-doc hr { border: 0; border-top: 1px solid var(--line); margin: 2.2em 0; }
+/* Markdown 划线：颜色是 JS 写的内联背景（导出 HTML / 打印稿不带应用 CSS 也要有色），
+   这里只管形状、打印保色与跳回时的闪烁 */
+.md-mark {
+  border-radius: 2px;
+  padding: 1px 0;
+  cursor: pointer;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.md-mark.is-flash { animation: mdMarkFlash 1.4s var(--ease) 1; }
+@keyframes mdMarkFlash {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent); }
+  35% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
 .md-doc a { color: var(--accent); text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent); text-underline-offset: 3px; }
 .md-doc .md-note {
   font-size: 0.82em;

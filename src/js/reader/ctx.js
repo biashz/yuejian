@@ -21,6 +21,7 @@ import { renderInfo } from "./ctx-info.js";
 const TABS_BY_KIND = {
   pdf: ["toc", "thumbs", "find"],
   text: ["info", "find"],
+  markdown: ["toc", "notes", "find"],
   ebook: ["toc", "marks", "notes", "find", "info"],
 };
 

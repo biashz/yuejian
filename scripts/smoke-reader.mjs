@@ -3984,6 +3984,230 @@ async function main() {
     errs = await errors();
     check("文档导出与打印无未捕获异常", errs.length === 0, errs.join(" | "));
 
+    /* --- Markdown 划线与笔记：选区取色 → 重开还原 → 侧栏跳回 → 删除 --- */
+    await switchBook("b-md");
+    await waitFor(ws, `Boolean(document.querySelector(".md-doc p"))`, "Markdown 打开（划线）", 20000);
+    await sleep(500);
+
+    const selected = await evaluate(ws, `(() => {
+      const doc = document.querySelector(".md-doc");
+      const walker = document.createTreeWalker(doc, NodeFilter.SHOW_TEXT);
+      let target = null;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if ((node.nodeValue || "").includes("正文段落")) { target = node; break; }
+      }
+      if (!target) return { ok: false };
+      const at = target.nodeValue.indexOf("正文段落");
+      const range = document.createRange();
+      range.setStart(target, at);
+      range.setEnd(target, at + 4);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      const menu = document.getElementById("hlMenu");
+      return { ok: true, text: sel.toString(), open: Boolean(menu && !menu.hidden),
+        dots: menu ? menu.querySelectorAll("[data-hl-color]").length : 0 };
+    })()`);
+    check("Markdown 选中文字浮出五色小窗",
+      selected.ok && selected.text === "正文段落" && selected.open && selected.dots === 5,
+      `${selected.text || "没选中"} · 小窗 ${selected.open ? "开" : "关"} · ${selected.dots} 色`);
+
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-color="plum"]').click()`);
+    await sleep(500);
+    const painted = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-md");
+      const mark = document.querySelector(".md-doc mark.md-mark");
+      return {
+        marks: document.querySelectorAll(".md-doc mark.md-mark").length,
+        cfi: mark?.dataset.hlCfi || "",
+        bg: mark?.style.backgroundColor || "",
+        text: mark?.textContent || "",
+        label: book?.highlights?.[0]?.label || "",
+        color: book?.highlights?.[0]?.color || "",
+        count: book?.highlights?.length || 0,
+      };
+    })()`);
+    check("选色后正文出现 <mark>，按 md 位置落盘一条",
+      painted.marks === 1 && /^md1:\d+-\d+$/.test(painted.cfi) && painted.text === "正文段落"
+        && painted.color === "plum" && painted.count === 1 && painted.label === "第一章" && Boolean(painted.bg),
+      `${painted.marks} 段 · ${painted.cfi} · ${painted.color}/${painted.label}`);
+
+    // 关掉文档再打开：位置按文本偏移重新贴回，不依赖上一次的 DOM
+    await switchBook("b-md");
+    await waitFor(ws, `Boolean(document.querySelector(".md-doc mark.md-mark"))`, "Markdown 重开还原划线", 20000);
+    await sleep(300);
+    const restored = await evaluate(ws, `(() => {
+      const marks = document.querySelectorAll(".md-doc mark.md-mark");
+      return { count: marks.length, cfi: marks[0]?.dataset.hlCfi || "", text: marks[0]?.textContent || "" };
+    })()`);
+    check("重开文件后划线贴回原文字",
+      restored.count === 1 && restored.cfi === painted.cfi && restored.text === "正文段落",
+      `${restored.count} 段 · ${restored.cfi} · ${restored.text}`);
+
+    // 侧栏「划线」页：Markdown 也要有，点一条跳回并闪烁
+    const notesPanel = await evaluate(ws, `(() => {
+      document.querySelector('#ctxTabs [data-ctx="notes"]').click();
+      const rows = [...document.querySelectorAll("#ctxBody .note-row")];
+      return { count: rows.length, text: rows[0]?.textContent || "",
+        tabHidden: document.querySelector('#ctxTabs [data-ctx="notes"]').hidden,
+        empty: Boolean(document.querySelector("#ctxBody .ctx-empty")) };
+    })()`);
+    check("Markdown 侧栏出现「划线」页并列出这条",
+      notesPanel.tabHidden === false && !notesPanel.empty && notesPanel.count === 1
+        && notesPanel.text.includes("正文段落") && notesPanel.text.includes("第一章"),
+      `${notesPanel.count} 条 · ${notesPanel.text.slice(0, 24)}`);
+
+    const mdJump = await evaluate(ws, `(async () => {
+      const mod = await import("/js/reader/panes.js");
+      const pane = mod.activePane();
+      // 先滚到文末：这条划线在第一段，留在原位的话「跳过去」无从观察
+      pane.scrollArea.scrollTop = pane.scrollArea.scrollHeight;
+      await new Promise((done) => setTimeout(done, 80));
+      const before = pane.scrollArea.scrollTop;
+      document.querySelector("#ctxBody [data-note-hit]").click();
+      // 平滑滚动要走完：闪示只在前 1.4 秒，先记下，再等落位
+      await new Promise((done) => setTimeout(done, 120));
+      const flash = Boolean(document.querySelector(".md-doc mark.md-mark")?.classList.contains("is-flash"));
+      const started = Date.now();
+      await new Promise((done) => {
+        const tick = () => {
+          if (pane.scrollArea.scrollTop < 120 || Date.now() - started > 2500) return done();
+          setTimeout(tick, 60);
+        };
+        tick();
+      });
+      const mark = document.querySelector(".md-doc mark.md-mark");
+      const box = pane.scrollArea.getBoundingClientRect();
+      const rect = mark.getBoundingClientRect();
+      return { before, after: pane.scrollArea.scrollTop,
+        visible: rect.top >= box.top - 40 && rect.bottom <= box.bottom + 40,
+        flash };
+    })()`);
+    check("侧栏点 Markdown 划线跳回原处并闪烁",
+      mdJump.before > 400 && mdJump.after < mdJump.before - 200 && mdJump.visible && mdJump.flash,
+      `scroll ${mdJump.before} → ${mdJump.after} · 可见 ${mdJump.visible} · 闪 ${mdJump.flash}`);
+
+    // 点正文里的划线：换色走同一条 set_highlight，不新增一条
+    await evaluate(ws, `document.querySelector(".md-doc mark.md-mark").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+    const itemMenu = await evaluate(ws, `(() => {
+      const menu = document.getElementById("hlMenu");
+      return { open: Boolean(menu && !menu.hidden),
+        removable: Boolean(menu?.querySelector("[data-hl-remove]")),
+        on: menu?.querySelector(".hl-dot.is-on")?.dataset.hlColor || "" };
+    })()`);
+    check("点正文里的划线弹出换色 / 删除小窗",
+      itemMenu.open && itemMenu.removable && itemMenu.on === "plum",
+      `开 ${itemMenu.open} · 删除 ${itemMenu.removable} · ${itemMenu.on}`);
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-color="olive"]').click()`);
+    await sleep(400);
+    const mdRecolored = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-md");
+      const mark = document.querySelector(".md-doc mark.md-mark");
+      return { color: book?.highlights?.[0]?.color || "", count: book?.highlights?.length || 0,
+        bg: mark?.style.backgroundColor || "", marks: document.querySelectorAll(".md-doc mark.md-mark").length };
+    })()`);
+    check("Markdown 划线可换色且不重复落条",
+      mdRecolored.color === "olive" && mdRecolored.count === 1 && mdRecolored.marks === 1
+        && mdRecolored.bg !== painted.bg,
+      `${mdRecolored.color} · ${mdRecolored.count} 条 · 背景变了 ${mdRecolored.bg !== painted.bg}`);
+
+    // 笔记挂在划线上：小窗第二行写一句，侧栏同步
+    await evaluate(ws, `document.querySelector(".md-doc mark.md-mark").dispatchEvent(new MouseEvent("click", { bubbles: true }))`);
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-note]').click()`);
+    await evaluate(ws, `(() => {
+      const input = document.querySelector(".hl-note-input");
+      input.value = "顺带记一句";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector(".hl-note-pop [data-note-save]").click();
+    })()`);
+    await sleep(400);
+    const mdNoted = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-md");
+      return { note: book?.highlights?.[0]?.note || "",
+        row: document.querySelector("#ctxBody .note-line")?.textContent || "" };
+    })()`);
+    check("给 Markdown 划线补笔记，侧栏同步显示",
+      mdNoted.note === "顺带记一句" && mdNoted.row.includes("顺带记一句"),
+      `${mdNoted.note || "没存上"} · 侧栏 ${mdNoted.row || "没显示"}`);
+
+    // 侧栏删除：标记与记录一起消失，重开也不再出现
+    await evaluate(ws, `document.querySelector("#ctxBody [data-unnote]").click()`);
+    await sleep(400);
+    const mdRemoved = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-md");
+      return { marks: document.querySelectorAll(".md-doc mark.md-mark").length,
+        count: book?.highlights?.length || 0 };
+    })()`);
+    check("删除后正文标记与记录一起消失", mdRemoved.marks === 0 && mdRemoved.count === 0,
+      `${mdRemoved.marks} 段 · ${mdRemoved.count} 条`);
+
+    await switchBook("b-md");
+    await waitFor(ws, `Boolean(document.querySelector(".md-doc p"))`, "Markdown 再开（确认删除）", 20000);
+    await sleep(400);
+    const gone = await evaluate(ws, `document.querySelectorAll(".md-doc mark.md-mark").length`);
+    check("删掉的划线与笔记重开文件不再出现", gone === 0, `${gone} 段残留`);
+
+    // 跨段落选区：每段各包一段 <mark>，落盘仍是一条；选进已有划线时弹那条的小窗
+    await evaluate(ws, `(() => {
+      const doc = document.querySelector(".md-doc");
+      const ps = [...doc.querySelectorAll("p")].filter((p) => (p.textContent || "").includes("正文段落"));
+      const range = document.createRange();
+      range.setStart(ps[0].firstChild, 0);
+      range.setEnd(ps[1].firstChild, 2);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    })()`);
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-color="amber"]').click()`);
+    await sleep(400);
+    const spanning = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-md");
+      const marks = [...document.querySelectorAll(".md-doc mark.md-mark")];
+      return { count: book?.highlights?.length || 0, marks: marks.length,
+        cfis: new Set(marks.map((m) => m.dataset.hlCfi)).size };
+    })()`);
+    check("跨段落划线：每个片段一段 <mark>，记录仍是一条",
+      spanning.count === 1 && spanning.marks >= 2 && spanning.cfis === 1,
+      `${spanning.marks} 段 · ${spanning.cfis} 个位置 · ${spanning.count} 条`);
+
+    await evaluate(ws, `(() => {
+      const doc = document.querySelector(".md-doc");
+      const mark = doc.querySelector("mark.md-mark");
+      const range = document.createRange();
+      range.setStart(mark.firstChild, 0);
+      range.setEnd(mark.firstChild, 2);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      doc.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    })()`);
+    const overlapMenu = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const book = state.books.find((b) => b.id === "b-md");
+      const menu = document.getElementById("hlMenu");
+      return { open: Boolean(menu && !menu.hidden),
+        removable: Boolean(menu?.querySelector("[data-hl-remove]")),
+        on: menu?.querySelector(".hl-dot.is-on")?.dataset.hlColor || "",
+        count: book?.highlights?.length || 0 };
+    })()`);
+    check("选进已有划线时弹那条的小窗，不叠新条",
+      overlapMenu.open && overlapMenu.removable && overlapMenu.on === "amber" && overlapMenu.count === 1,
+      `开 ${overlapMenu.open} · 删除 ${overlapMenu.removable} · ${overlapMenu.on} · ${overlapMenu.count} 条`);
+    await evaluate(ws, `document.querySelector('#hlMenu [data-hl-remove]').click()`);
+    await sleep(400);
+    const cleaned = await evaluate(ws, `document.querySelectorAll(".md-doc mark.md-mark").length`);
+    check("从小窗删除跨段落划线，片段一起收掉", cleaned === 0, `${cleaned} 段残留`);
+
+    errs = await errors();
+    check("Markdown 划线与笔记无未捕获异常", errs.length === 0, errs.join(" | "));
+
     /* --- 更新安装提示：非模态卡片，可稍后，点立即安装才走安装命令 --- */
     await evaluate(ws, `(async () => {
       const mod = await import("/js/update-ui.js");
