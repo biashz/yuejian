@@ -190,9 +190,12 @@
     <main class="stage">
       <section class="view view-library is-visible" id="view-library">
         <!-- 文件失效汇总：只在检查出缺失后出现，不是常驻噪音 -->
-        <div class="health-bar" id="healthBar" hidden>
-          <svg class="ic"><use href="#i-x"/></svg>
-          <span id="healthBarText"></span>
+        <div class="health-bar" id="healthBar" role="status" hidden>
+          <span class="health-mark"><svg class="ic"><use href="#i-x"/></svg></span>
+          <div class="health-copy">
+            <b id="healthBarText"></b>
+            <small data-i18n="health.barHint">文件可能被移动、改名或删除；重新定位会保留进度、分类、书签与划线</small>
+          </div>
           <div class="health-actions">
             <button class="ghost-btn" id="healthBarView" type="button"></button>
             <button class="ghost-btn" id="healthBarRemove" type="button"></button>

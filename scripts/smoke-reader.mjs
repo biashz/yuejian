@@ -740,6 +740,15 @@ async function main() {
     await waitFor(ws, "document.querySelectorAll('#bookList .book-row').length >= 8", "书架渲染");
     check("启动完成，书架渲染 8 本书", true);
 
+    // 汇总条常带 display:flex：没有失效文件时必须真的不占位，否则一打开就多一条空横条
+    const healthAtBoot = await evaluate(ws, `(() => {
+      const bar = document.querySelector("#healthBar");
+      return { hidden: bar.hidden, display: getComputedStyle(bar).display, height: bar.offsetHeight };
+    })()`);
+    check("没有失效文件时汇总条完全隐藏（不露空横条）",
+      healthAtBoot.hidden === true && healthAtBoot.display === "none" && healthAtBoot.height === 0,
+      `hidden=${healthAtBoot.hidden} · display=${healthAtBoot.display} · 高 ${healthAtBoot.height}px`);
+
     // 筛完一份不剩时，提示要落在「全部文档」空出来的那一片中间、且略偏上：
     // 铺满整行 + 垂直居中 + 底部多留白。挑一个当前确实没有文档的类型来筛
     const emptyLayout = await evaluate(ws, `(async () => {
@@ -1111,12 +1120,13 @@ async function main() {
         path: back.path, ratio: back.progress.ratio, page: back.progress.page,
         missingLeft: state.missingIds.size,
         barHidden: document.querySelector("#healthBar").hidden,
+        hint: document.querySelector("#healthBar small")?.textContent || "",
         toast: document.querySelector("#toastWrap span")?.textContent || "",
       };
     })()`);
     check("检查书架：汇总条与行内「已失效」角标同时出现，只看失效只留缺失书",
       healthFlow.found === 1 && healthFlow.bar && healthFlow.chip
-        && healthFlow.filtered.join(",") === "b-md",
+        && healthFlow.filtered.join(",") === "b-md" && healthFlow.hint.includes("重新定位"),
       `缺失 ${healthFlow.found} · 条 ${healthFlow.bar} · 角标 ${healthFlow.chip} · 筛后 ${healthFlow.filtered.join(",")}`);
     check("重新定位保留进度（35% / 第 1 页），只换路径并清空缺失标记",
       healthFlow.relocated && healthFlow.path === "C:/moved/sample.md"
