@@ -1,5 +1,5 @@
 use crate::markdown;
-use crate::store::{self, Book, Bookmark, Category, Highlight, Progress, Settings, StoreState};
+use crate::store::{self, Book, Bookmark, Category, Highlight, Progress, ReadingStats, Settings, StoreState};
 use crate::text;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -23,6 +23,11 @@ const MAX_BOOKMARKS: usize = 200;
 /// 一本书的划线上限。比书签宽一些——一次阅读划十几条很正常，
 /// 但仍然要有上限：侧栏列表与每章重绘的代价都跟着条数走
 const MAX_HIGHLIGHTS: usize = 500;
+/// 单次上报的阅读秒数上限。正常批次最多 60 秒，超过一小时只可能是前端出错或
+/// 系统睡眠后的一次性补记；拒绝比默默污染统计更诚实。
+const MAX_READ_SECONDS_PER_RECORD: u64 = 3600;
+/// 日统计的保留天数：两年足够任何回顾视角，再早的键在写入时裁掉
+const STATS_RETENTION_DAYS: usize = 730;
 
 /// 大文件的行索引缓存。
 ///
@@ -176,6 +181,52 @@ pub fn save_settings(state: State<'_, StoreState>, settings: Settings) -> Result
     let mut data = lock(&state)?;
     data.settings = settings;
     store::persist(&data, &state.dir)
+}
+
+#[tauri::command]
+pub fn get_stats(state: State<'_, StoreState>) -> Result<ReadingStats, String> {
+    Ok(lock(&state)?.stats.clone())
+}
+
+/// `YYYY-MM-DD` 的轻校验：定长、分隔符位置固定、月日在有效范围内。
+/// 不解析成日期类型——这里只防脏键污染排序与裁剪，不做日历运算。
+fn valid_day(day: &str) -> bool {
+    let bytes = day.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| bytes[range].iter().all(u8::is_ascii_digit);
+    if !(digits(0..4) && digits(5..7) && digits(8..10)) {
+        return false;
+    }
+    let month: u32 = day[5..7].parse().unwrap_or(0);
+    let day_of_month: u32 = day[8..10].parse().unwrap_or(0);
+    (1..=12).contains(&month) && (1..=31).contains(&day_of_month)
+}
+
+/// 追加一段阅读时长。前端按本地日期分桶、攒批上报，这里只做合并与裁剪。
+#[tauri::command]
+pub fn record_reading_time(
+    state: State<'_, StoreState>,
+    day: String,
+    seconds: u64,
+) -> Result<ReadingStats, String> {
+    if !valid_day(&day) {
+        return Err("日期格式应为 YYYY-MM-DD".into());
+    }
+    if seconds > MAX_READ_SECONDS_PER_RECORD {
+        return Err("单次上报的阅读时长超出上限".into());
+    }
+    let mut data = lock(&state)?;
+    if seconds > 0 {
+        let entry = data.stats.days.entry(day).or_insert(0);
+        *entry += seconds;
+    }
+    while data.stats.days.len() > STATS_RETENTION_DAYS {
+        data.stats.days.pop_first();
+    }
+    store::persist(&data, &state.dir)?;
+    Ok(data.stats.clone())
 }
 
 /// 文件对话框里默认列出的扩展名。

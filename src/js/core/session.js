@@ -7,6 +7,8 @@ import { DEFAULT_SETTINGS } from "./constants.js";
 const state = {
   books: [],
   categories: [],
+  /* 阅读统计：{ days: { "YYYY-MM-DD": 秒 } }。启动时由 get_stats 填充 */
+  stats: { days: {} },
   settings: { ...DEFAULT_SETTINGS },
   view: "library",
   filter: "all",

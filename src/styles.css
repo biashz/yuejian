@@ -696,6 +696,21 @@ body.is-book-dragging .book-card { cursor: grabbing; }
 .hero-stats b { font-family: var(--font-display); font-size: 22px; font-weight: 400; }
 .hero-stats span { font-size: 10px; color: var(--ink-3); letter-spacing: 0.1em; }
 
+/* 近 30 天阅读热力：紧贴 hero 下方，固定 30 格，右端是今天 */
+.reading-strip { display: flex; align-items: center; gap: 14px; margin: 16px 0 2px; padding: 0 2px; }
+/* [hidden] 必须压过 display:flex（与 .health-bar 同一个坑） */
+.reading-strip[hidden] { display: none; }
+.strip-label { flex: none; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; color: var(--ink-3); }
+.strip-heat { display: flex; gap: 3px; flex: 1; min-width: 0; max-width: 460px; }
+.heat-cell {
+  flex: 1; height: 13px; border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.heat-cell.is-1 { background: color-mix(in srgb, var(--accent) 28%, transparent); }
+.heat-cell.is-2 { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+.heat-cell.is-3 { background: var(--accent); }
+.strip-note { flex: none; font-size: 10.5px; letter-spacing: 0.06em; color: var(--ink-2); }
+
 /* ---------- 4.2 书架健康：失效汇总条与缺失角标 ---------- */
 /* 只在检查出缺失后出现；[hidden] 必须压过 display:flex（与 .ghost-btn 同一个坑） */
 .health-bar {
@@ -3026,6 +3041,7 @@ html[data-theme="night"] .toast { background: var(--surface-2); color: var(--ink
   .view-library { padding: 24px 20px 40px; }
   .book-grid { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 22px 16px; }
   .hero-stats { display: none; }
+  .reading-strip { display: none; }
   .resume-card { grid-template-columns: 68px 1fr; }
   .resume-progress { display: none; }
 }

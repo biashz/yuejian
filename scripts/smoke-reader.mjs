@@ -267,6 +267,15 @@ function stubSource() {
         }
         if (command === "get_library") return Promise.resolve(clone(BOOKS));
         if (command === "get_categories") return Promise.resolve(clone(CATEGORIES));
+        // 阅读统计：内存天表，合并语义与 Rust 一致；记下每次上报给断言看
+        if (command === "get_stats") return Promise.resolve(clone({ days: window.__statsDays || {} }));
+        if (command === "record_reading_time") {
+          window.__statsDays = window.__statsDays || {};
+          window.__statsDays[args.day] = (window.__statsDays[args.day] || 0) + args.seconds;
+          window.__timeCalls = window.__timeCalls || [];
+          window.__timeCalls.push({ day: args.day, seconds: args.seconds });
+          return Promise.resolve(clone({ days: window.__statsDays }));
+        }
         // 拖拽 / 批量归类：记下最后一次的参数，并把书挪到目标分类
         if (command === "assign_category") {
           window.__assigned = { ids: args.ids, categoryId: args.categoryId };
@@ -1134,6 +1143,107 @@ async function main() {
         && healthFlow.missingLeft === 0 && healthFlow.barHidden
         && healthFlow.toast.includes("已重新定位"),
       `路径 ${healthFlow.path} · ${healthFlow.ratio}/${healthFlow.page} · 剩 ${healthFlow.missingLeft} · 「${healthFlow.toast}」`);
+
+    /* --- 阅读统计：纯计算、前台守卫、单次上限、首页渲染 --- */
+    const statsPure = await evaluate(ws, `(async () => {
+      const { summarize } = await import("/js/core/reading-stats.js");
+      const today = "2026-12-02";
+      const todayOnly = summarize({ "2026-12-02": 600 }, today);
+      // 今天没读、昨天与前天读了：连续天数应从昨天起算为 2
+      const yesterdayOnly = summarize({ "2026-12-01": 600, "2026-11-30": 300 }, today);
+      // 昨天读了、前天断了：从昨天起算为 1
+      const broken = summarize({ "2026-11-29": 600, "2026-12-01": 60 }, today);
+      return {
+        total: todayOnly.totalSeconds,
+        streakToday: todayOnly.streak,
+        streakYesterday: yesterdayOnly.streak,
+        streakBroken: broken.streak,
+        cells: todayOnly.last30.length,
+        lastCell: todayOnly.last30[29].day,
+      };
+    })()`);
+    check("summarize：今天有记录续 1 天，只有昨天从昨天起算，断档归零",
+      statsPure.total === 600 && statsPure.streakToday === 1 && statsPure.streakYesterday === 2
+        && statsPure.streakBroken === 1 && statsPure.cells === 30 && statsPure.lastCell === "2026-12-02",
+      `总 ${statsPure.total}s · 连续 ${statsPure.streakToday}/${statsPure.streakYesterday}/${statsPure.streakBroken} · 末格 ${statsPure.lastCell}`);
+
+    const statsGuard = await evaluate(ws, `(async () => {
+      const { isCounting } = await import("/js/reader/reading-time.js");
+      const base = { view: "reading", hidden: false, blurredNow: false, hasDoc: true };
+      return {
+        ok: isCounting(base),
+        library: isCounting({ ...base, view: "library" }),
+        hidden: isCounting({ ...base, hidden: true }),
+        blurred: isCounting({ ...base, blurredNow: true }),
+        noDoc: isCounting({ ...base, hasDoc: false }),
+      };
+    })()`);
+    check("计时守卫：只有阅读视图 + 可见 + 聚焦 + 有文档时计数",
+      statsGuard.ok === true && !statsGuard.library && !statsGuard.hidden
+        && !statsGuard.blurred && !statsGuard.noDoc,
+      `ok=${statsGuard.ok} library=${statsGuard.library} hidden=${statsGuard.hidden} ` +
+      `blurred=${statsGuard.blurred} noDoc=${statsGuard.noDoc}`);
+
+    const statsClock = await evaluate(ws, `(async () => {
+      const rt = await import("/js/reader/reading-time.js");
+      const { state } = await import("/js/core/session.js");
+      const key = "2026-12-02";
+      // 前面的用例可能留下未落盘的零头：先清干净，增量断言才只反映这一次
+      await rt.flushReadingTime();
+      const before = state.stats.days[key] || 0;
+      const credited = rt.creditSeconds(120, new Date("2026-12-02T10:00:00").getTime());
+      await rt.flushReadingTime();
+      const calls = (window.__timeCalls || []).slice();
+      const last = calls[calls.length - 1] || {};
+      return {
+        credited,
+        gained: (state.stats.days[key] || 0) - before,
+        mirrored: state.stats.days[key] || 0,
+        last,
+      };
+    })()`);
+    check("单次最多记 30 秒，落盘参数是当天与整数秒",
+      statsClock.credited === 30 && statsClock.gained === 30
+        && statsClock.last.day === "2026-12-02" && statsClock.last.seconds === 30,
+      `计入 ${statsClock.credited}s · 增量 ${statsClock.gained}s · 上报 ${JSON.stringify(statsClock.last)}`);
+
+    const statsUi = await evaluate(ws, `(async () => {
+      const { state } = await import("/js/core/session.js");
+      const { renderLibrary } = await import("/js/shelf.js");
+      const d = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const today = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+      state.stats.days = { [today]: 1500 };
+      renderLibrary();
+      const strip = document.querySelector("#readingStrip");
+      const cells = [...document.querySelectorAll("#stripHeat .heat-cell")];
+      const shown = {
+        hidden: strip.hidden,
+        height: strip.offsetHeight,
+        cells: cells.length,
+        lastClass: cells[cells.length - 1]?.className || "",
+        title: cells[cells.length - 1]?.title || "",
+        note: document.querySelector("#stripNote").textContent,
+        time: document.querySelector("#statTime").textContent,
+        heroCount: document.querySelectorAll(".hero-stats > div").length,
+        hasPages: Boolean(document.querySelector("#statPages")),
+      };
+      state.stats.days = {};
+      renderLibrary();
+      const empty = { hidden: document.querySelector("#readingStrip").hidden,
+        time: document.querySelector("#statTime").textContent };
+      return { shown, empty };
+    })()`);
+    check("首页统计 4 项：热力条 30 格、末格是今天、25 分钟落在第 2 档",
+      statsUi.shown.hidden === false && statsUi.shown.height > 0 && statsUi.shown.cells === 30
+        && statsUi.shown.lastClass.includes("is-2") && statsUi.shown.note.includes("连续 1 天")
+        && statsUi.shown.time === "0.4" && statsUi.shown.heroCount === 4 && !statsUi.shown.hasPages
+        && statsUi.shown.title.includes("25 分钟"),
+      `显示 ${!statsUi.shown.hidden} · ${statsUi.shown.cells} 格 · 末格 ${statsUi.shown.lastClass} · ` +
+      `「${statsUi.shown.note}」 · ${statsUi.shown.time}h · ${statsUi.shown.heroCount} 项`);
+    check("没有任何记录时热力条整条隐藏（不露 30 个空格）",
+      statsUi.empty.hidden === true && statsUi.empty.time === "0.0",
+      `hidden=${statsUi.empty.hidden} · ${statsUi.empty.time}h`);
 
     const brokenProbe = await evaluate(ws, `(async () => {
       const { state } = await import("/js/core/session.js");

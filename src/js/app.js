@@ -11,6 +11,7 @@ import { DEFAULT_SETTINGS } from "./core/constants.js";
 import { state } from "./core/session.js";
 import { toast } from "./core/feedback.js";
 import { initPanes, applySplitState } from "./reader/panes.js";
+import { initReadingClock } from "./reader/reading-time.js";
 import { applySettings, syncSettingsUI, setTheme } from "./preferences.js";
 import { bind } from "./bind/index.js";
 import { renderLibrary } from "./shelf.js";
@@ -23,6 +24,7 @@ async function boot() {
   $("#emptyLibrary").hidden = true;
   applySettings();
   initPanes();
+  initReadingClock();
 
   if (!isTauri) {
     setLanguage(state.settings.language);
@@ -37,12 +39,17 @@ async function boot() {
   }
 
   try {
-    const [settings, books, categories] = await Promise.all([
-      invoke("get_settings"), invoke("get_library"), invoke("get_categories"),
+    const [settings, books, categories, stats] = await Promise.all([
+      invoke("get_settings"),
+      invoke("get_library"),
+      invoke("get_categories"),
+      // 统计不是首屏关键路径：读不到就按空表继续，别让整个书架跟着失败
+      invoke("get_stats").catch(() => null),
     ]);
     state.settings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
     state.books = books || [];
     state.categories = categories || [];
+    state.stats = stats?.days ? stats : { days: {} };
   } catch (error) {
     toast(t("toast.loadFailed", { error }));
   }

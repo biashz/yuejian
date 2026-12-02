@@ -12,6 +12,7 @@ import { sortBooks, sortAxis } from "./sort.js";
 import { renderSortTools } from "./sort-ui.js";
 import { renderCategorySection, renderBatchBar } from "./category-ui.js";
 import { hasHits } from "./library-hits.js";
+import { summarize } from "./core/reading-stats.js";
 
 /* ---------------- 书架渲染 ---------------- */
 
@@ -205,10 +206,47 @@ function renderResume() {
     </div>`;
 }
 
+/** 热力格提示里的时长：未读 / 不足一分钟 / N 分钟 */
+function stripTimeText(seconds) {
+  if (!seconds) return t("library.stripNoRead");
+  if (seconds < 60) return t("library.stripUnderMin");
+  return t("library.stripMinutes", { count: Math.round(seconds / 60) });
+}
+
+/** 四档深浅：0 / 1–15 分 / 16–45 分 / >45 分 */
+function heatLevel(seconds) {
+  if (seconds >= 2700) return 3;
+  if (seconds >= 900) return 2;
+  return seconds > 0 ? 1 : 0;
+}
+
+/**
+ * 近 30 天热力条。整条窗口都没有任何记录时隐藏——新用户的书架上
+ * 不该出现一条 30 个空格的装饰。
+ */
+function renderReadingStrip(summary) {
+  const strip = $("#readingStrip");
+  if (!strip) return;
+  if (!summary.totalSeconds) {
+    strip.hidden = true;
+    return;
+  }
+  strip.hidden = false;
+  $("#stripHeat").innerHTML = summary.last30.map(({ day, seconds }) =>
+    `<i class="heat-cell is-${heatLevel(seconds)}" title="${escapeHtml(t("library.stripTip", { day, time: stripTimeText(seconds) }))}"></i>`
+  ).join("");
+  $("#stripNote").textContent = summary.streak > 0 ? t("library.stripStreak", { count: summary.streak }) : "";
+}
+
 function renderStats() {
+  const summary = summarize(state.stats.days);
   $("#statBooks").textContent = state.books.length;
   $("#statReading").textContent = state.books.filter((book) => book.progress.ratio > 0.001 && book.progress.ratio < 0.999).length;
-  $("#statPages").textContent = state.books.reduce((sum, book) => sum + (book.pages || 0), 0);
+  // 与状态轴同一阈值（ratio ≥ 0.999），「读完」在筛选器里数与这里一致
+  $("#statDone").textContent = state.books.filter((book) => readingStatus(book) === "finished").length;
+  // 小时保留一位小数：读 3 小时与 3 小时 10 分在首页没有区分的必要
+  $("#statTime").textContent = (summary.totalSeconds / 3600).toFixed(1);
+  renderReadingStrip(summary);
 }
 
 /** 当前筛选组合的可读描述：状态轴 + 分类轴 + 类型轴 + 搜索词，用于区块标题 */

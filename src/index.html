@@ -210,8 +210,16 @@
           <div class="hero-stats">
             <div><b id="statBooks">0</b><span data-i18n="library.statBooks">份文档</span></div>
             <div><b id="statReading">0</b><span data-i18n="library.statReading">在读</span></div>
-            <div><b id="statPages">0</b><span data-i18n="library.statPages">总页数</span></div>
+            <div><b id="statDone">0</b><span data-i18n="library.statDone">读完</span></div>
+            <div><b id="statTime">0.0</b><span data-i18n="library.statTime">小时阅读</span></div>
           </div>
+        </div>
+
+        <!-- 近 30 天阅读热力：无任何记录时整条隐藏，不占位 -->
+        <div class="reading-strip" id="readingStrip" hidden>
+          <span class="strip-label" data-i18n="library.stripLabel">近 30 天</span>
+          <div class="strip-heat" id="stripHeat"></div>
+          <span class="strip-note" id="stripNote"></span>
         </div>
 
         <div class="resume-card" id="resumeCard" tabindex="0" hidden></div>

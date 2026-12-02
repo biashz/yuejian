@@ -9,6 +9,7 @@ import { themeLabel, kindLabel } from "./core/constants.js";
 import { renderLibrary } from "./shelf.js";
 import { exitPresent } from "./reader/present.js";
 import { flushProgress } from "./reader/progress.js";
+import { startReadingClock, stopReadingClock } from "./reader/reading-time.js";
 import { updateDocSub } from "./reader/open.js";
 import { updatePaneHeads, activePane } from "./reader/panes.js";
 import { renderToolbar } from "./reader/toolbar.js";
@@ -29,8 +30,12 @@ function setView(view) {
     button.classList.toggle("is-active", nav === (isReading ? "reading" : "library"));
   });
   $("#tbTitle").textContent = isReading ? ($("#docTitle").textContent || t("nav.reading")) : t("nav.shelf");
-  if (!isReading) {
+  if (isReading) {
+    startReadingClock();
+  } else {
     exitPresent();
+    // 先停计时并落盘，再渲染书架——统计数字这一帧就是最新的
+    stopReadingClock();
     flushProgress();
     renderLibrary();
   }

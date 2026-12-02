@@ -42,6 +42,8 @@ pub fn run() {
             commands::get_categories,
             commands::get_settings,
             commands::save_settings,
+            commands::get_stats,
+            commands::record_reading_time,
             commands::pick_files,
             commands::pick_one_file,
             commands::import_files,

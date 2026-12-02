@@ -228,6 +228,20 @@ impl Default for Settings {
     }
 }
 
+/// 阅读时长统计。
+///
+/// `days` 的键是本地日历日 `YYYY-MM-DD`，值为该日累计秒数。键按字符串排序即
+/// 按时间排序（ISO 日期定长补零），所以用 `BTreeMap`：裁剪旧记录与连续天数
+/// 都只依赖这一份有序表。
+///
+/// 只按天聚合、不记每本：统计回答的是「我最近读得怎么样」，单本明细需要
+/// 单独的展示入口，不为它提前扩数据结构。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ReadingStats {
+    pub days: std::collections::BTreeMap<String, u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppState {
@@ -236,11 +250,19 @@ pub struct AppState {
     /// 用户自定义分类。旧版 state.json 没有该字段时由容器级 default 补齐为空数组。
     pub categories: Vec<Category>,
     pub settings: Settings,
+    /// 阅读时长；同样由容器级 default 兜住旧版文件
+    pub stats: ReadingStats,
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        Self { version: 1, books: Vec::new(), categories: Vec::new(), settings: Settings::default() }
+        Self {
+            version: 1,
+            books: Vec::new(),
+            categories: Vec::new(),
+            settings: Settings::default(),
+            stats: ReadingStats::default(),
+        }
     }
 }
 
